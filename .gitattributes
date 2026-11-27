@@ -1,0 +1,42 @@
+# Enforce UTF-8 and consistent line endings across Windows & cross-platform tooling
+* text=auto eol=lf
+
+# Rust & HLSL & C headers
+*.rs text eol=lf
+*.toml text eol=lf
+*.hlsl text eol=lf
+*.hlsli text eol=lf
+*.h text eol=lf
+*.c text eol=lf
+
+# C# / XAML / .NET project files
+*.cs text eol=lf
+*.xaml text eol=lf
+*.csproj text eol=lf
+*.sln text eol=lf
+*.slnx text eol=lf
+*.props text eol=lf
+*.targets text eol=lf
+*.appxmanifest text eol=lf
+*.json text eol=lf
+*.xml text eol=lf
+*.md text eol=lf
+
+# Windows PowerShell & batch scripts (CRLF avoids legacy Windows PowerShell issues; UTF-8 without BOM)
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.webp binary
+*.psd binary
+*.ttf binary
+*.otf binary
+*.woff2 binary
+
+# Keep upstream license files byte-for-byte
+licenses/** -text -whitespace

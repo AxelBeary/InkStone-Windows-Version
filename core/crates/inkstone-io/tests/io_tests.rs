@@ -1,0 +1,975 @@
+use std::fs;
+use std::sync::Arc;
+
+use inkstone_io::{
+    canvas_template_groups, cpu_composite_band, decode_encoded_image_to_premul_rgba,
+    encode_png_bytes, export_banded, factory_brush_presets, import_image, import_psd_bytes,
+    read_inkstone, read_inkstone_bytes, write_inkstone, BlendMode, BrushFamily,
+    BrushPresetGroup, CanvasColorSpace, ExportImageFormat, GalleryItem, LayerData, LayerInfo,
+    LayerKind, LayerMaskData, LibrarySort, PaintingDocument, ProjectLibrary, SnapshotSaver,
+    TileKey, TilePayload, WorkspaceState, MAGIC_V1, MAGIC_V2, MAGIC_V3, REFERENCE_BIT, TILE_BYTES,
+    TILE_SIDE,
+};
+use tempfile::TempDir;
+
+fn make_random_tile(seed: u32) -> TilePayload {
+    let mut state = seed;
+    let mut bytes = vec![0u8; TILE_BYTES];
+    for b in &mut bytes {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *b = (state >> 24) as u8;
+    }
+    TilePayload::from_tile_vec(bytes).unwrap().unwrap()
+}
+
+fn read_u32_le(data: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
+}
+
+#[test]
+fn native_v3_reads_swift_masks_and_upgrades_the_old_windows_manifest() {
+    // Fixture follows the Swift NativeManifest and TileDecoder in NativePaintingFile.swift.
+    const GROUP: &str = "AAAAAAAA-AAAA-4AAA-AAAA-AAAAAAAAAAAA";
+    const PAINT: &str = "BBBBBBBB-BBBB-4BBB-BBBB-BBBBBBBBBBBB";
+    let manifest = format!(
+        r#"{{"width":300,"height":256,"roots":["{GROUP}"],"active":"{PAINT}",
+        "layers":[
+            {{"id":"{GROUP}","name":"组","kind":"group","visible":true,"alphaLock":false,
+              "clipped":false,"opacity":1,"blend":0,"children":["{PAINT}"]}},
+            {{"id":"{PAINT}","name":"颜料","kind":"paint","visible":true,"alphaLock":true,
+              "clipped":true,"opacity":0.5,"blend":1,"children":[]}}
+        ],"colorSpace":"displayP3","dpi":144,
+        "masks":["{PAINT}",{{"background":255,"enabled":false}},
+                 "{GROUP}",{{"background":0,"enabled":true}}]}}"#
+    );
+    let mut tile_data = Vec::new();
+    // The paint layer defines a gray tile; two mask planes reference it.
+    for fields in [
+        &[1, 0, 0, 0, 0xff40_4040][..],
+        &[2, 1, 0, REFERENCE_BIT][..],
+        &[3, 0, 0, REFERENCE_BIT][..],
+    ] {
+        for field in fields {
+            tile_data.extend_from_slice(&field.to_le_bytes());
+        }
+    }
+    let archive = |json: &[u8]| {
+        let mut bytes = MAGIC_V3.to_vec();
+        bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(json);
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&tile_data);
+        bytes
+    };
+    let group = uuid::Uuid::parse_str(GROUP).unwrap();
+    let paint = uuid::Uuid::parse_str(PAINT).unwrap();
+    let check_document = |doc: &PaintingDocument| {
+        assert_eq!(doc.color_space, CanvasColorSpace::DisplayP3);
+        assert_eq!(doc.roots, [group]);
+        assert_eq!(doc.active, paint);
+        assert_eq!(doc.layers[&group].info.children, [paint]);
+        assert_eq!(doc.layers[&paint].info.name, "颜料");
+        assert_eq!(doc.layers[&paint].info.blend, BlendMode::Multiply);
+        assert_eq!(doc.layers[&paint].tiles[&TileKey::new(0, 0)], TilePayload::Solid(0xff40_4040));
+        let paint_mask = doc.layers[&paint].layer_mask.as_ref().unwrap();
+        let group_mask = doc.layers[&group].layer_mask.as_ref().unwrap();
+        assert_eq!((paint_mask.background, paint_mask.enabled), (255, false));
+        assert_eq!((group_mask.background, group_mask.enabled), (0, true));
+        assert_eq!(paint_mask.tiles[&TileKey::new(0, 0)], TilePayload::Solid(0xff40_4040));
+        assert_eq!(group_mask.tiles[&TileKey::new(1, 0)], TilePayload::Solid(0xff40_4040));
+    };
+
+    let swift_doc = read_inkstone_bytes(&archive(manifest.as_bytes())).unwrap();
+    check_document(&swift_doc);
+    assert_eq!(swift_doc.dpi, 144);
+
+    let mut old_manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    old_manifest["masks"] = serde_json::json!({
+        PAINT.to_ascii_lowercase(): {"background": 255, "enabled": false},
+        GROUP: {"background": 0, "enabled": true}
+    });
+    let old_archive = archive(&serde_json::to_vec(&old_manifest).unwrap());
+    let old_doc = read_inkstone_bytes(&old_archive).unwrap();
+    check_document(&old_doc);
+    assert_eq!(old_doc.dpi, 144);
+
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("masked.inkstone");
+    fs::write(&path, old_archive).unwrap();
+    write_inkstone(&old_doc, &path).unwrap();
+    let saved = fs::read(&path).unwrap();
+    assert_eq!(&saved[..MAGIC_V3.len()], MAGIC_V3);
+    let manifest_start = MAGIC_V3.len() + 4;
+    let manifest_end = manifest_start + read_u32_le(&saved, MAGIC_V3.len()) as usize;
+    let saved_manifest: serde_json::Value =
+        serde_json::from_slice(&saved[manifest_start..manifest_end]).unwrap();
+    assert_eq!(
+        saved_manifest["masks"],
+        serde_json::json!([GROUP, {"background": 0, "enabled": true},
+                           PAINT, {"background": 255, "enabled": false}])
+    );
+    check_document(&read_inkstone(&path).unwrap());
+
+    let mut malformed = saved_manifest;
+    malformed["dpi"] = serde_json::json!(-1);
+    let default_dpi = read_inkstone_bytes(&archive(&serde_json::to_vec(&malformed).unwrap())).unwrap();
+    assert_eq!(default_dpi.dpi, 300);
+    malformed["masks"].as_array_mut().unwrap().pop();
+    assert!(read_inkstone_bytes(&archive(&serde_json::to_vec(&malformed).unwrap())).is_err());
+}
+
+#[test]
+fn native_v2_roundtrip_dedup_and_corruption_rejection() {
+    let dir = TempDir::new().unwrap();
+    let archive = dir.path().join("test.inkstone");
+
+    let detail = make_random_tile(12343);
+    let detail_copy = make_random_tile(12343); // independent allocation, identical bytes
+    let mut hidden_bytes = vec![0u8; TILE_BYTES];
+    hidden_bytes[0] = 17;
+    let hidden = TilePayload::from_tile_vec(hidden_bytes.clone()).unwrap().unwrap();
+    let zero_bytes = vec![0u8; TILE_BYTES];
+    assert!(TilePayload::from_tile_vec(zero_bytes).unwrap().is_none());
+
+    let mut doc = PaintingDocument::blank(769, 513, false, CanvasColorSpace::DisplayP3, 321).unwrap();
+    let active = doc.active;
+    let k0 = TileKey::new(0, 0);
+    let k1 = TileKey::new(1, 0);
+    let k2 = TileKey::new(2, 0);
+    let k_edge = TileKey::new(3, 2);
+
+    {
+        let layer = doc.layers.get_mut(&active).unwrap();
+        layer.tiles.insert(k0, detail.clone());
+        layer.tiles.insert(k1, detail_copy);
+        layer.tiles.insert(k2, detail.clone());
+        layer.tiles.insert(k_edge, hidden);
+    }
+
+    write_inkstone(&doc, &archive).unwrap();
+    let saved = fs::read(&archive).unwrap();
+    assert_eq!(&saved[..MAGIC_V2.len()], MAGIC_V2);
+    assert!(
+        saved.len() < TILE_BYTES + 8192,
+        "duplicate tiles should be stored once, saved {} bytes",
+        saved.len()
+    );
+
+    let reopened = read_inkstone(&archive).unwrap();
+    assert_eq!(reopened.dpi, 321);
+    assert_eq!(reopened.color_space, CanvasColorSpace::DisplayP3);
+    let rt_tiles = &reopened.layers[&active].tiles;
+    assert_eq!(rt_tiles.len(), 4);
+    assert_eq!(rt_tiles[&k_edge].to_vec(), hidden_bytes);
+    assert_eq!(rt_tiles[&k0].to_vec(), detail.to_vec());
+    // Decoded back-references share the exact same Arc allocation.
+    match (&rt_tiles[&k0], &rt_tiles[&k1], &rt_tiles[&k2]) {
+        (TilePayload::Pixels(a), TilePayload::Pixels(b), TilePayload::Pixels(c)) => {
+            assert!(Arc::ptr_eq(a, b) && Arc::ptr_eq(a, c));
+        }
+        _ => panic!("expected pixel tiles"),
+    }
+
+    // Corrupt a payload byte and verify SHA-256 rejection.
+    let header_size = MAGIC_V2.len();
+    let manifest_len = read_u32_le(&saved, header_size) as usize;
+    let records_offset = header_size + 4 + manifest_len;
+    let record_count = read_u32_le(&saved, records_offset) as usize;
+    let mut damaged = saved.clone();
+    let mut offset = records_offset + 4;
+    let mut mutated = false;
+    for _ in 0..record_count {
+        let code = read_u32_le(&saved, offset + 12);
+        offset += 16;
+        if code == TILE_BYTES as u32 {
+            damaged[offset + 32] ^= 0xFF;
+            mutated = true;
+            break;
+        }
+        if code == 0 {
+            offset += 4;
+        } else if code < REFERENCE_BIT {
+            offset += 32 + (code as usize);
+        }
+    }
+    assert!(mutated, "expected at least one raw uncompressed random tile");
+    fs::write(&archive, &damaged).unwrap();
+    assert!(read_inkstone(&archive).is_err(), "corrupted payload must fail checksum");
+
+    // Overwrite-save must ignore corrupted existing payloads and recover exact pixels.
+    write_inkstone(&doc, &archive).unwrap();
+    let repaired = read_inkstone(&archive).unwrap();
+    assert_eq!(repaired.layers[&active].tiles[&k0].to_vec(), detail.to_vec());
+
+    // Invalid document save must fail cleanly, preserve original file, and leave no temp files.
+    let before_invalid = fs::read(&archive).unwrap();
+    let mut invalid = doc.clone();
+    invalid
+        .layers
+        .get_mut(&active)
+        .unwrap()
+        .tiles
+        .insert(TileKey::new(8, 0), detail);
+    assert!(write_inkstone(&invalid, &archive).is_err());
+    assert_eq!(fs::read(&archive).unwrap(), before_invalid);
+    let entries: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(entries.len(), 1, "no orphaned temp files should remain");
+
+    // Invalid forward/undefined back-reference must be rejected.
+    let mut bad_ref = before_invalid;
+    let first_code_off = records_offset + 4 + 12;
+    bad_ref[first_code_off..first_code_off + 4].copy_from_slice(&REFERENCE_BIT.to_le_bytes());
+    assert!(read_inkstone_bytes(&bad_ref).is_err());
+}
+
+#[test]
+fn native_v3_masks_and_large_33_layer_dedup_and_v1_compat() {
+    let dir = TempDir::new().unwrap();
+    let archive = dir.path().join("masked.inkstone");
+
+    // 1. V3 round-trip with layer mask.
+    let mut masked_doc = PaintingDocument::blank(300, 300, true, CanvasColorSpace::AdobeRgb, 240).unwrap();
+    let active = masked_doc.active;
+    let mut mask = LayerMaskData::new(255);
+    mask.enabled = false;
+    let mut samples = vec![255u8; (TILE_SIDE as usize) * (TILE_SIDE as usize)];
+    samples[0] = 64;
+    samples[10] = 0;
+    mask.store_gray_tile(TileKey::new(0, 0), &samples).unwrap();
+    masked_doc.layers.get_mut(&active).unwrap().layer_mask = Some(mask);
+
+    write_inkstone(&masked_doc, &archive).unwrap();
+    let v3_bytes = fs::read(&archive).unwrap();
+    assert_eq!(&v3_bytes[..MAGIC_V3.len()], MAGIC_V3);
+    let loaded_v3 = read_inkstone(&archive).unwrap();
+    let loaded_mask = loaded_v3.layers[&active].layer_mask.as_ref().unwrap();
+    assert_eq!(loaded_mask.background, 255);
+    assert!(!loaded_mask.enabled);
+    let m_tile = loaded_mask.tiles[&TileKey::new(0, 0)].to_vec();
+    assert_eq!(m_tile[0], 64);
+    assert_eq!(m_tile[3], 255);
+    assert_eq!(m_tile[10 * 4], 0);
+
+    // 2. 8192x8192 x 33 solid-white layers (33,792 tiles > 32,768) dedups to 1 unique solid tile.
+    let mut large = PaintingDocument::blank(8192, 8192, false, CanvasColorSpace::SRgb, 300).unwrap();
+    let white_tile = TilePayload::Solid(0xFFFF_FFFF);
+    let mut full_tiles = std::collections::HashMap::with_capacity(1024);
+    for y in 0..32 {
+        for x in 0..32 {
+            full_tiles.insert(TileKey::new(x, y), white_tile.clone());
+        }
+    }
+    let root_id = large.active;
+    large.layers.get_mut(&root_id).unwrap().tiles = full_tiles.clone();
+    for i in 1..33 {
+        let mut info = LayerInfo::new(format!("副本 {i}"), LayerKind::Paint);
+        info.blend = BlendMode::Multiply;
+        let id = info.id;
+        let mut layer = LayerData::new(info);
+        layer.tiles = full_tiles.clone();
+        large.layers.insert(id, layer);
+        large.roots.push(id);
+    }
+
+    let large_path = dir.path().join("large.inkstone");
+    write_inkstone(&large, &large_path).unwrap();
+    let large_bytes = fs::read(&large_path).unwrap();
+    assert!(large_bytes.len() < 700_000, "33 solid 8K layers took {} bytes", large_bytes.len());
+    let large_reloaded = read_inkstone(&large_path).unwrap();
+    let total_tiles: usize = large_reloaded.layers.values().map(|l| l.tiles.len()).sum();
+    assert_eq!(large_reloaded.layers.len(), 33);
+    assert_eq!(total_tiles, 33_792);
+    assert_eq!(
+        large_reloaded.layers[large.roots.last().unwrap()].tiles[&TileKey::new(0, 0)],
+        TilePayload::Solid(0xFFFF_FFFF)
+    );
+
+    // 3. Construct a v1 (`INKSTONE01\n`) archive using real LZFSE and verify reader compatibility.
+    let manifest_len = read_u32_le(&large_bytes, MAGIC_V2.len()) as usize;
+    let manifest_slice = &large_bytes[MAGIC_V2.len()..MAGIC_V2.len() + 4 + manifest_len];
+    let white_raw = vec![255u8; TILE_BYTES];
+    let mut packed = Vec::new();
+    lzfse_rust::encode_bytes(&white_raw, &mut packed).unwrap();
+    assert!(packed.len() < TILE_BYTES);
+
+    let mut v1 = Vec::new();
+    v1.extend_from_slice(MAGIC_V1);
+    v1.extend_from_slice(manifest_slice);
+    v1.extend_from_slice(&(33_792u32).to_le_bytes());
+    for layer_idx in 0u32..33 {
+        for n in 0u32..1024 {
+            v1.extend_from_slice(&layer_idx.to_le_bytes());
+            v1.extend_from_slice(&(n % 32).to_le_bytes());
+            v1.extend_from_slice(&(n / 32).to_le_bytes());
+            v1.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+            v1.extend_from_slice(&packed);
+        }
+    }
+    let v1_loaded = read_inkstone_bytes(&v1).unwrap();
+    let v1_total: usize = v1_loaded.layers.values().map(|l| l.tiles.len()).sum();
+    assert_eq!(v1_total, 33_792);
+    assert_eq!(
+        v1_loaded.layers[&root_id].tiles[&TileKey::new(0, 0)],
+        TilePayload::Solid(0xFFFF_FFFF)
+    );
+}
+
+#[test]
+fn snapshot_saver_coalesces_and_flushes() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("async.inkstone");
+    let saver = SnapshotSaver::new();
+
+    let d1 = PaintingDocument::blank(128, 128, true, CanvasColorSpace::SRgb, 144).unwrap();
+    let mut d2 = PaintingDocument::blank(256, 256, true, CanvasColorSpace::DisplayP3, 300).unwrap();
+    let active = d2.active;
+    d2.layers
+        .get_mut(&active)
+        .unwrap()
+        .tiles
+        .insert(TileKey::new(0, 0), TilePayload::Solid(0xFF00_00FF));
+
+    saver.enqueue(d1, path.clone(), None);
+    saver.enqueue(d2.clone(), path.clone(), None);
+    saver.flush().unwrap();
+
+    let loaded = read_inkstone(&path).unwrap();
+    assert_eq!(loaded.width, 256);
+    assert_eq!(loaded.color_space, CanvasColorSpace::DisplayP3);
+    assert_eq!(
+        loaded.layers[&active].tiles[&TileKey::new(0, 0)],
+        TilePayload::Solid(0xFF00_00FF)
+    );
+}
+
+fn push_pascal_4pad(out: &mut Vec<u8>, ascii: &str) {
+    let bytes = ascii.as_bytes();
+    out.push(bytes.len() as u8);
+    out.extend_from_slice(bytes);
+    let pad = (4 - ((1 + bytes.len()) % 4)) % 4;
+    out.resize(out.len() + pad, 0);
+}
+
+fn encode_packbits_row(row: &[u8]) -> Vec<u8> {
+    // Simple literal chunking (max 128 bytes per chunk) for valid PackBits RLE test input.
+    let mut out = Vec::new();
+    for chunk in row.chunks(128) {
+        out.push((chunk.len() - 1) as u8);
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+#[test]
+fn psd_layered_streaming_import_hierarchy_masks_and_clipping() {
+    // Build a minimal valid PSD v1 (100x80 RGB, 150 DPI, Display P3 ICC) with:
+    // - Layer 0: </Layer group> (section divider 3)
+    // - Layer 1: Paint layer "组内图层" (out-of-bounds left=-4, top=-2, right=20, bottom=10,
+    //            PackBits RLE, blend='mul ', opacity=128, visible=true, alphaLock=true,
+    //            mask with defaultColor=0, inverted=true)
+    // - Layer 2: Group header "测试组" (section divider 1, blend='scrn', clipped=false)
+    let mut psd = Vec::new();
+    psd.extend_from_slice(b"8BPS");
+    psd.extend_from_slice(&1u16.to_be_bytes()); // version
+    psd.extend_from_slice(&[0u8; 6]); // reserved
+    psd.extend_from_slice(&4u16.to_be_bytes()); // channels
+    psd.extend_from_slice(&80u32.to_be_bytes()); // height
+    psd.extend_from_slice(&100u32.to_be_bytes()); // width
+    psd.extend_from_slice(&8u16.to_be_bytes()); // depth
+    psd.extend_from_slice(&3u16.to_be_bytes()); // colorMode = RGB
+    psd.extend_from_slice(&0u32.to_be_bytes()); // color mode data len
+
+    // Image Resources: resID 1005 (150 DPI) + resID 1039 (Display P3)
+    let mut resources = Vec::new();
+    resources.extend_from_slice(b"8BIM");
+    resources.extend_from_slice(&1005u16.to_be_bytes());
+    resources.extend_from_slice(&[0, 0]); // empty pascal name + pad
+    resources.extend_from_slice(&16u32.to_be_bytes());
+    resources.extend_from_slice(&(150u32 << 16).to_be_bytes()); // hRes
+    resources.extend_from_slice(&1i16.to_be_bytes()); // hResUnit = px/inch
+    resources.extend_from_slice(&1i16.to_be_bytes()); // widthUnit
+    resources.extend_from_slice(&(150u32 << 16).to_be_bytes());
+    resources.extend_from_slice(&1i16.to_be_bytes());
+    resources.extend_from_slice(&1i16.to_be_bytes());
+
+    let icc = b"Apple Display P3 Profile";
+    resources.extend_from_slice(b"8BIM");
+    resources.extend_from_slice(&1039u16.to_be_bytes());
+    resources.extend_from_slice(&[0, 0]);
+    resources.extend_from_slice(&(icc.len() as u32).to_be_bytes());
+    resources.extend_from_slice(icc);
+    if icc.len() % 2 != 0 {
+        resources.push(0);
+    }
+    psd.extend_from_slice(&(resources.len() as u32).to_be_bytes());
+    psd.extend_from_slice(&resources);
+
+    // Build Layer Info section
+    let mut layer_info = Vec::new();
+    layer_info.extend_from_slice(&3i16.to_be_bytes()); // 3 records
+
+    // Helper to build luni + lsct extra blocks
+    let make_luni = |name: &str| -> Vec<u8> {
+        let utf16: Vec<u16> = name.encode_utf16().collect();
+        let mut blk = Vec::new();
+        blk.extend_from_slice(b"8BIMluni");
+        let len = 4 + utf16.len() * 2;
+        blk.extend_from_slice(&(len as u32).to_be_bytes());
+        blk.extend_from_slice(&(utf16.len() as u32).to_be_bytes());
+        for u in utf16 {
+            blk.extend_from_slice(&u.to_be_bytes());
+        }
+        if len % 2 != 0 {
+            blk.push(0);
+        }
+        blk
+    };
+    let make_lsct = |div: u32| -> Vec<u8> {
+        let mut blk = Vec::new();
+        blk.extend_from_slice(b"8BIMlsct");
+        blk.extend_from_slice(&4u32.to_be_bytes());
+        blk.extend_from_slice(&div.to_be_bytes());
+        blk
+    };
+
+    // Record 0: group end divider (lsct = 3)
+    {
+        layer_info.extend_from_slice(&[0u8; 16]); // empty rect
+        layer_info.extend_from_slice(&0u16.to_be_bytes()); // 0 channels
+        layer_info.extend_from_slice(b"8BIMnorm");
+        layer_info.extend_from_slice(&[255, 0, 0, 0]);
+        let mut extra = Vec::new();
+        extra.extend_from_slice(&0u32.to_be_bytes()); // mask len
+        extra.extend_from_slice(&0u32.to_be_bytes()); // ranges len
+        push_pascal_4pad(&mut extra, "</Layer group>");
+        extra.extend_from_slice(&make_lsct(3));
+        layer_info.extend_from_slice(&(extra.len() as u32).to_be_bytes());
+        layer_info.extend_from_slice(&extra);
+    }
+
+    // Record 1: Paint layer (-2, -4, 10, 20) => 24x12 pixels, PackBits channels -1,0,1,2,-2
+    let lw = 24usize;
+    let lh = 12usize;
+    let mw = 8usize;
+    let mh = 8usize;
+    let encode_rle_channel = |w: usize, h: usize, val: u8| -> Vec<u8> {
+        let mut ch = Vec::new();
+        ch.extend_from_slice(&1u16.to_be_bytes()); // compression = 1 (PackBits)
+        let row = vec![val; w];
+        let rle_row = encode_packbits_row(&row);
+        for _ in 0..h {
+            ch.extend_from_slice(&(rle_row.len() as u16).to_be_bytes());
+        }
+        for _ in 0..h {
+            ch.extend_from_slice(&rle_row);
+        }
+        ch
+    };
+    let ch_a = encode_rle_channel(lw, lh, 200);
+    let ch_r = encode_rle_channel(lw, lh, 255);
+    let ch_g = encode_rle_channel(lw, lh, 100);
+    let ch_b = encode_rle_channel(lw, lh, 50);
+    let ch_mask = encode_rle_channel(mw, mh, 200); // inverted => 55
+
+    {
+        layer_info.extend_from_slice(&(-2i32).to_be_bytes()); // top
+        layer_info.extend_from_slice(&(-4i32).to_be_bytes()); // left
+        layer_info.extend_from_slice(&10i32.to_be_bytes()); // bottom
+        layer_info.extend_from_slice(&20i32.to_be_bytes()); // right
+        layer_info.extend_from_slice(&5u16.to_be_bytes()); // 5 channels
+        for (cid, data) in [(-1i16, &ch_a), (0, &ch_r), (1, &ch_g), (2, &ch_b), (-2, &ch_mask)] {
+            layer_info.extend_from_slice(&cid.to_be_bytes());
+            layer_info.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        }
+        layer_info.extend_from_slice(b"8BIMmul ");
+        layer_info.push(128); // opacity ~0.502
+        layer_info.push(1); // clipped
+        layer_info.push(1); // flags: bit 0 alphaLock=true, bit 1 visible=true (0 => visible)
+        layer_info.push(0);
+
+        let mut extra = Vec::new();
+        // Mask rect (0, 0, 8, 8), defaultColor = 0, flags = 4 (inverted) => bg = 255
+        extra.extend_from_slice(&20u32.to_be_bytes());
+        extra.extend_from_slice(&0i32.to_be_bytes());
+        extra.extend_from_slice(&0i32.to_be_bytes());
+        extra.extend_from_slice(&(mh as i32).to_be_bytes());
+        extra.extend_from_slice(&(mw as i32).to_be_bytes());
+        extra.push(0); // defaultColor
+        extra.push(4); // inverted
+        extra.extend_from_slice(&0u16.to_be_bytes());
+        extra.extend_from_slice(&0u32.to_be_bytes()); // ranges
+        push_pascal_4pad(&mut extra, "fallback");
+        extra.extend_from_slice(&make_luni("组内图层"));
+        layer_info.extend_from_slice(&(extra.len() as u32).to_be_bytes());
+        layer_info.extend_from_slice(&extra);
+    }
+
+    // Record 2: Group start header (lsct = 1)
+    {
+        layer_info.extend_from_slice(&[0u8; 16]);
+        layer_info.extend_from_slice(&0u16.to_be_bytes());
+        layer_info.extend_from_slice(b"8BIMscrn");
+        layer_info.extend_from_slice(&[255, 0, 0, 0]);
+        let mut extra = Vec::new();
+        extra.extend_from_slice(&0u32.to_be_bytes());
+        extra.extend_from_slice(&0u32.to_be_bytes());
+        push_pascal_4pad(&mut extra, "Group");
+        extra.extend_from_slice(&make_luni("测试组"));
+        extra.extend_from_slice(&make_lsct(1));
+        layer_info.extend_from_slice(&(extra.len() as u32).to_be_bytes());
+        layer_info.extend_from_slice(&extra);
+    }
+
+    // Channel pixel payloads for Record 1
+    layer_info.extend_from_slice(&ch_a);
+    layer_info.extend_from_slice(&ch_r);
+    layer_info.extend_from_slice(&ch_g);
+    layer_info.extend_from_slice(&ch_b);
+    layer_info.extend_from_slice(&ch_mask);
+
+    let mut layer_mask_section = Vec::new();
+    layer_mask_section.extend_from_slice(&(layer_info.len() as u32).to_be_bytes());
+    layer_mask_section.extend_from_slice(&layer_info);
+    psd.extend_from_slice(&(layer_mask_section.len() as u32).to_be_bytes());
+    psd.extend_from_slice(&layer_mask_section);
+    psd.extend_from_slice(&0u16.to_be_bytes()); // composite compression (unused here)
+
+    let doc = import_psd_bytes(&psd, "test").unwrap();
+    assert_eq!(doc.width, 100);
+    assert_eq!(doc.height, 80);
+    assert_eq!(doc.dpi, 150);
+    assert_eq!(doc.color_space, CanvasColorSpace::DisplayP3);
+    assert_eq!(doc.roots.len(), 1);
+
+    let group = &doc.layers[&doc.roots[0]];
+    assert_eq!(group.info.kind, LayerKind::Group);
+    assert_eq!(group.info.name, "测试组");
+    assert_eq!(group.info.blend, BlendMode::Screen);
+    assert_eq!(group.info.children.len(), 1);
+
+    let child = &doc.layers[&group.info.children[0]];
+    assert_eq!(child.info.name, "组内图层");
+    assert_eq!(child.info.blend, BlendMode::Multiply);
+    assert!(child.info.clipped);
+    assert!(child.info.alpha_lock);
+    assert!(child.info.visible);
+    assert!((child.info.opacity - (128.0 / 255.0)).abs() < 0.01);
+
+    // Check clipped pixel at (0,0) (layer had left=-4, top=-2, right=20, bottom=10 -> 20x10 inside canvas).
+    let tile = child.tiles[&TileKey::new(0, 0)].to_vec();
+    // Premultiplied (255, 100, 50) at a=200 => r=200, g=(100*200+127)/255=78, b=(50*200+127)/255=39, a=200
+    assert_eq!(tile[0], 200);
+    assert_eq!(tile[1], 78);
+    assert_eq!(tile[2], 39);
+    assert_eq!(tile[3], 200);
+    // Pixel outside clipped rect at x=20, y=0 must be transparent.
+    assert_eq!(tile[20 * 4 + 3], 0);
+
+    // Check inverted layer mask: background = 255, inside 8x8 mask = 255 - 200 = 55.
+    let mask = child.layer_mask.as_ref().unwrap();
+    assert_eq!(mask.background, 255);
+    assert!(mask.enabled);
+    let mtile = mask.tiles[&TileKey::new(0, 0)].to_vec();
+    assert_eq!(mtile[0], 55);
+    assert_eq!(mtile[8 * 4], 255);
+}
+
+#[test]
+fn image_banded_export_and_import_all_formats() {
+    let dir = TempDir::new().unwrap();
+    // 300x260 canvas spans 2x2 tiles (non-aligned dimensions).
+    let mut doc = PaintingDocument::blank(300, 260, false, CanvasColorSpace::SRgb, 300).unwrap();
+    let active = doc.active;
+    // Semi-transparent teal tile at (0,0): straight (40, 180, 200, 128) -> premul (20, 90, 100, 128).
+    let mut tile_bytes = vec![0u8; TILE_BYTES];
+    for px in tile_bytes.chunks_exact_mut(4) {
+        px[0] = 20;
+        px[1] = 90;
+        px[2] = 100;
+        px[3] = 128;
+    }
+    doc.layers
+        .get_mut(&active)
+        .unwrap()
+        .tiles
+        .insert(TileKey::new(0, 0), TilePayload::from_tile_vec(tile_bytes).unwrap().unwrap());
+
+    for (ext, fmt) in [
+        ("png", ExportImageFormat::Png),
+        ("jpg", ExportImageFormat::Jpeg),
+        ("tif", ExportImageFormat::Tiff),
+        ("bmp", ExportImageFormat::Bmp),
+        ("webp", ExportImageFormat::Webp),
+    ] {
+        let out_path = dir.path().join(format!("out.{ext}"));
+        export_banded(
+            &out_path,
+            doc.width,
+            doc.height,
+            doc.dpi,
+            doc.color_space,
+            fmt,
+            0.95,
+            |y, bh, dst| cpu_composite_band(&doc, y, bh, dst),
+        )
+        .unwrap();
+
+        let imported = import_image(&out_path).unwrap();
+        assert_eq!(imported.width, 300);
+        assert_eq!(imported.height, 260);
+        let imp_tile = imported.layers[&imported.active].tiles[&TileKey::new(0, 0)].to_vec();
+
+        if fmt == ExportImageFormat::Jpeg {
+            // JPEG flattens onto white: (20 + 127, 90 + 127, 100 + 127, 255) = (147, 217, 227, 255).
+            assert_eq!(imp_tile[3], 255);
+            assert!((i32::from(imp_tile[0]) - 147).abs() <= 4);
+            assert!((i32::from(imp_tile[1]) - 217).abs() <= 4);
+            assert!((i32::from(imp_tile[2]) - 227).abs() <= 4);
+        } else {
+            // Alpha formats preserve premul alpha ~128 and transparent bottom-right pixel (290, 250).
+            assert!((i32::from(imp_tile[3]) - 128).abs() <= 1);
+            assert!((i32::from(imp_tile[0]) - 20).abs() <= 1);
+            assert!((i32::from(imp_tile[1]) - 90).abs() <= 1);
+            assert!((i32::from(imp_tile[2]) - 100).abs() <= 1);
+            if let Some(br_tile) = imported.layers[&imported.active].tiles.get(&TileKey::new(1, 0)) {
+                let br = br_tile.to_vec();
+                assert_eq!(br[3], 0);
+            }
+        }
+    }
+
+    // Clipboard PNG encode/decode helper check.
+    let mut raw_clip = vec![0u8; 4 * 4 * 4];
+    raw_clip[0..4].copy_from_slice(&[50, 100, 150, 255]);
+    let png_bytes = encode_png_bytes(&raw_clip, 4, 4, 300).unwrap();
+    let (decoded, w, h) = decode_encoded_image_to_premul_rgba(&png_bytes).unwrap();
+    assert_eq!((w, h), (4, 4));
+    assert_eq!(&decoded[0..4], &[50, 100, 150, 255]);
+}
+
+#[test]
+fn raster_export_preserves_wide_gamut_profiles_and_converts_bmp() {
+    use image::ImageDecoder as _;
+
+    let dir = TempDir::new().unwrap();
+    for color_space in [CanvasColorSpace::DisplayP3, CanvasColorSpace::AdobeRgb] {
+        for (ext, format) in [
+            ("png", ExportImageFormat::Png),
+            ("jpg", ExportImageFormat::Jpeg),
+            ("tif", ExportImageFormat::Tiff),
+            ("webp", ExportImageFormat::Webp),
+            ("bmp", ExportImageFormat::Bmp),
+        ] {
+            let file = dir.path().join(format!("export.{ext}"));
+            export_banded(&file, 32, 32, 144, color_space, format, 1.0, |_, _, band| {
+                for pixel in band.chunks_exact_mut(4) {
+                    pixel.copy_from_slice(&[128, 64, 32, 255]);
+                }
+                Ok(())
+            })
+            .unwrap();
+
+            let doc = import_image(&file).unwrap();
+            let tile = doc.layers[&doc.active].tiles[&TileKey::new(0, 0)].to_vec();
+            assert_eq!(tile[3], 255, "{ext} alpha");
+            if format == ExportImageFormat::Bmp {
+                assert_eq!(doc.color_space, CanvasColorSpace::SRgb);
+                let expected = match color_space {
+                    CanvasColorSpace::DisplayP3 => [138, 59, 21],
+                    CanvasColorSpace::AdobeRgb => [146, 62, 23],
+                    CanvasColorSpace::SRgb => unreachable!(),
+                };
+                for (actual, expected) in tile[..3].iter().copied().zip(expected) {
+                    assert!(actual.abs_diff(expected) <= 3, "{color_space:?} to BMP produced {:?}", &tile[..3]);
+                }
+                continue;
+            }
+
+            let icc = if format == ExportImageFormat::Tiff {
+                let reader = std::io::BufReader::new(fs::File::open(&file).unwrap());
+                let mut decoder = tiff::decoder::Decoder::new(reader).unwrap();
+                decoder.get_tag_u8_vec(tiff::tags::Tag::IccProfile).unwrap()
+            } else {
+                let mut decoder = image::ImageReader::open(&file).unwrap().into_decoder().unwrap();
+                decoder.icc_profile().unwrap().unwrap_or_else(|| panic!("{ext} has no ICC profile"))
+            };
+            moxcms::ColorProfile::new_from_slice(&icc).unwrap();
+            assert_eq!(doc.color_space, color_space, "{ext} color space");
+            let tolerance = if format == ExportImageFormat::Jpeg { 3 } else { 0 };
+            for (actual, expected) in tile[..3].iter().copied().zip([128, 64, 32]) {
+                assert!(actual.abs_diff(expected) <= tolerance, "{ext} pixel data");
+            }
+            if matches!(format, ExportImageFormat::Png | ExportImageFormat::Tiff) {
+                assert_eq!(doc.dpi, 144);
+            }
+        }
+    }
+}
+
+#[test]
+fn library_presets_templates_and_workspace_persistence() {
+    let dir = TempDir::new().unwrap();
+    let lib = ProjectLibrary::open(Some(dir.path())).unwrap();
+
+    // 1. Create, duplicate, rename, stack, lock, sort, search.
+    let doc_a = PaintingDocument::blank(800, 600, true, CanvasColorSpace::SRgb, 300).unwrap();
+    let doc_b = PaintingDocument::blank(1600, 1200, true, CanvasColorSpace::DisplayP3, 300).unwrap();
+    let p1 = lib.create_project("Alpha", &doc_a, None, Some(b"png-stub")).unwrap();
+    let p2 = lib.create_project("Beta", &doc_b, None, None).unwrap();
+    assert!(lib.project_path(p1.id).exists());
+    assert!(lib.thumb_path(p1.id).exists());
+
+    let p1_dup = lib.duplicate_project(p1.id).unwrap();
+    assert_eq!(p1_dup.title, "Alpha 副本");
+    lib.rename_project(p1_dup.id, "Gamma").unwrap();
+    lib.set_locked(p2.id, true).unwrap();
+
+    let stack = lib.create_stack("合集", &[p1.id, p1_dup.id]).unwrap();
+    lib.set_sort(LibrarySort::SizeDesc).unwrap();
+    let listing = lib.sorted_top_level_items("", false);
+    assert_eq!(listing.items.len(), 2);
+    assert!(matches!(&listing.items[0], GalleryItem::Project { project } if project.id == p2.id));
+    let locked_only = lib.sorted_top_level_items("", true);
+    assert_eq!(locked_only.items.len(), 1);
+
+    let search = lib.sorted_top_level_items("Gamma", false);
+    assert_eq!(search.items.len(), 1);
+    if let GalleryItem::Stack { projects, .. } = &search.items[0] {
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].id, p1_dup.id);
+    } else {
+        panic!("expected stack match");
+    }
+
+    lib.ungroup_stack(stack.id).unwrap();
+    lib.delete_project(p1_dup.id).unwrap();
+
+    // Reopen library from disk and verify persistence.
+    drop(lib);
+    let reopened = ProjectLibrary::open(Some(dir.path())).unwrap();
+    assert!(reopened.project(p1.id).is_some());
+    assert!(reopened.project(p2.id).unwrap().is_locked);
+    assert!(reopened.project(p1_dup.id).is_none());
+
+    // 2. Crash-recovery `.pending` receipt test.
+    let orphan_id = uuid::Uuid::new_v4();
+    let id_str = orphan_id
+        .as_hyphenated()
+        .encode_upper(&mut uuid::Uuid::encode_buffer())
+        .to_string();
+    let orphan_file = reopened.projects_dir().join(format!("{id_str}.inkstone"));
+    write_inkstone(&doc_a, &orphan_file).unwrap();
+    let pending_json = serde_json::json!({
+        "id": id_str,
+        "title": "崩溃恢复作品",
+        "fileName": format!("{id_str}.inkstone"),
+        "thumbFileName": format!("{id_str}.png"),
+        "width": 800,
+        "height": 600,
+        "dpi": 300,
+        "colorSpace": "sRGB",
+        "createdAt": "2026-11-27T10:00:00Z",
+        "modifiedAt": "2026-11-27T10:00:00Z",
+        "isLocked": false,
+        "fileSizeBytes": 0
+    });
+    fs::write(
+        reopened.projects_dir().join(format!("{id_str}.pending")),
+        serde_json::to_vec(&pending_json).unwrap(),
+    )
+    .unwrap();
+    drop(reopened);
+    let recovered_lib = ProjectLibrary::open(Some(dir.path())).unwrap();
+    assert_eq!(
+        recovered_lib.project(orphan_id).unwrap().title,
+        "崩溃恢复作品"
+    );
+
+    // 3. Factory presets (11) & custom preset CRUD.
+    let factory = factory_brush_presets();
+    assert_eq!(factory.len(), 11);
+    let mut recipe = factory[0].recipe.clone();
+    recipe.brush = BrushFamily::Nineteen;
+    recipe.size = 42.0;
+    let custom = recovered_lib.add_custom_preset("我的厚涂", recipe).unwrap();
+    assert_eq!(custom.group, BrushPresetGroup::Custom);
+    let renamed = recovered_lib
+        .rename_custom_preset(&custom.id, "改名厚涂")
+        .unwrap();
+    assert_eq!(renamed.title, "改名厚涂");
+    assert_eq!(recovered_lib.all_presets().unwrap().len(), 12);
+    recovered_lib.remove_custom_preset(&custom.id).unwrap();
+    assert_eq!(recovered_lib.custom_presets().unwrap().len(), 0);
+
+    // 4. Canvas templates.
+    let groups = canvas_template_groups(3840, 2160);
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups.iter().map(|g| g.presets.len()).sum::<usize>(), 12);
+
+    // 5. WorkspaceState JSON round-trip.
+    let mut ws = WorkspaceState::default();
+    ws.current_brush = "hard-round".into();
+    ws.sidebar_width = 320.0;
+    ws.palette_expanded = true;
+    recovered_lib.save_workspace_state(&ws).unwrap();
+    let loaded_ws = recovered_lib.load_workspace_state();
+    assert_eq!(loaded_ws, ws);
+}
+
+#[test]
+fn library_index_failure_preserves_existing_projects() {
+    let dir = TempDir::new().unwrap();
+    let library = ProjectLibrary::open(Some(dir.path())).unwrap();
+    let painting = PaintingDocument::blank(32, 32, false, CanvasColorSpace::SRgb, 300).unwrap();
+    let project = library.create_project("作品", &painting, None, Some(b"cover")).unwrap();
+    let stack = library.create_stack("叠放", &[project.id]).unwrap();
+    let original_stack = library.stack(stack.id).unwrap();
+    let index = library.library_dir().join("library.json");
+    let mut index_json: serde_json::Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    for record in [&index_json["projects"][0], &index_json["stacks"][0]] {
+        for field in ["createdAt", "modifiedAt"] {
+            let value = record[field].as_str().unwrap();
+            assert_eq!(value.len(), "2026-01-01T00:00:00Z".len());
+            assert!(value.ends_with('Z'));
+        }
+    }
+    let index_backup = library.library_dir().join("library.backup.json");
+    let archive = library.project_path(project.id);
+    let thumb = library.thumb_path(project.id);
+
+    fs::rename(&index, &index_backup).unwrap();
+    fs::create_dir(&index).unwrap();
+    assert!(library.delete_project(project.id).is_err());
+    assert!(library.project(project.id).is_some());
+    assert_eq!(library.stack(stack.id).unwrap().modified_at, original_stack.modified_at);
+    assert!(archive.is_file());
+    assert!(thumb.is_file());
+    fs::remove_dir(&index).unwrap();
+
+    let corrupt = b"{\"projects\": [";
+    fs::write(&index, corrupt).unwrap();
+    assert!(ProjectLibrary::open(Some(dir.path())).is_err());
+    assert_eq!(fs::read(&index).unwrap(), corrupt);
+    fs::remove_file(&index).unwrap();
+    fs::rename(&index_backup, &index).unwrap();
+    drop(library);
+
+    index_json["projects"][0]["createdAt"] = serde_json::json!("2026-01-01T00:00:00.123Z");
+    fs::write(&index, serde_json::to_vec(&index_json).unwrap()).unwrap();
+    let reopened = ProjectLibrary::open(Some(dir.path())).unwrap();
+    assert_eq!(
+        reopened.project(project.id).unwrap().created_at.timestamp_subsec_millis(),
+        123
+    );
+    assert!(reopened.load_project(project.id).is_ok());
+    reopened.delete_project(project.id).unwrap();
+    assert!(!archive.exists());
+    assert!(!thumb.exists());
+    let reopened_after_delete = ProjectLibrary::open(Some(dir.path())).unwrap();
+    assert!(reopened_after_delete.project(project.id).is_none());
+}
+
+#[test]
+fn psd_grayscale_and_composite_fallback_and_v2_v3_header_checks() {
+    // 1. Grayscale layered PSD (colorMode = 1, raw compression = 0)
+    let mut gray_psd = Vec::new();
+    gray_psd.extend_from_slice(b"8BPS");
+    gray_psd.extend_from_slice(&1u16.to_be_bytes());
+    gray_psd.extend_from_slice(&[0u8; 6]);
+    gray_psd.extend_from_slice(&2u16.to_be_bytes()); // Gray + Alpha
+    gray_psd.extend_from_slice(&16u32.to_be_bytes()); // height
+    gray_psd.extend_from_slice(&16u32.to_be_bytes()); // width
+    gray_psd.extend_from_slice(&8u16.to_be_bytes());
+    gray_psd.extend_from_slice(&1u16.to_be_bytes()); // Grayscale
+    gray_psd.extend_from_slice(&0u32.to_be_bytes()); // color mode data
+    gray_psd.extend_from_slice(&0u32.to_be_bytes()); // resources
+
+    let mut ch0 = vec![0u8, 0u8]; // raw
+    ch0.extend(vec![180u8; 16 * 16]);
+    let mut ch_a = vec![0u8, 0u8]; // raw
+    ch_a.extend(vec![255u8; 16 * 16]);
+
+    let mut layer_info = Vec::new();
+    layer_info.extend_from_slice(&1i16.to_be_bytes());
+    layer_info.extend_from_slice(&0i32.to_be_bytes());
+    layer_info.extend_from_slice(&0i32.to_be_bytes());
+    layer_info.extend_from_slice(&16i32.to_be_bytes());
+    layer_info.extend_from_slice(&16i32.to_be_bytes());
+    layer_info.extend_from_slice(&2u16.to_be_bytes());
+    layer_info.extend_from_slice(&0i16.to_be_bytes());
+    layer_info.extend_from_slice(&(ch0.len() as u32).to_be_bytes());
+    layer_info.extend_from_slice(&(-1i16).to_be_bytes());
+    layer_info.extend_from_slice(&(ch_a.len() as u32).to_be_bytes());
+    layer_info.extend_from_slice(b"8BIMnorm");
+    layer_info.extend_from_slice(&[255, 0, 0, 0]);
+    let mut extra = Vec::new();
+    extra.extend_from_slice(&0u32.to_be_bytes());
+    extra.extend_from_slice(&0u32.to_be_bytes());
+    push_pascal_4pad(&mut extra, "GrayLayer");
+    layer_info.extend_from_slice(&(extra.len() as u32).to_be_bytes());
+    layer_info.extend_from_slice(&extra);
+    layer_info.extend_from_slice(&ch0);
+    layer_info.extend_from_slice(&ch_a);
+
+    let mut lm_sec = Vec::new();
+    lm_sec.extend_from_slice(&(layer_info.len() as u32).to_be_bytes());
+    lm_sec.extend_from_slice(&layer_info);
+    gray_psd.extend_from_slice(&(lm_sec.len() as u32).to_be_bytes());
+    gray_psd.extend_from_slice(&lm_sec);
+    gray_psd.extend_from_slice(&0u16.to_be_bytes());
+
+    let gray_doc = import_psd_bytes(&gray_psd, "gray").unwrap();
+    let gt = gray_doc.layers[&gray_doc.active].tiles[&TileKey::new(0, 0)].to_vec();
+    assert_eq!(&gt[0..4], &[180, 180, 180, 255]);
+
+    // 2. Flattened PSD (layer_mask_section_len == 0) falling back to PackBits RGB composite
+    let mut flat_psd = Vec::new();
+    flat_psd.extend_from_slice(b"8BPS");
+    flat_psd.extend_from_slice(&1u16.to_be_bytes());
+    flat_psd.extend_from_slice(&[0u8; 6]);
+    flat_psd.extend_from_slice(&3u16.to_be_bytes()); // RGB
+    flat_psd.extend_from_slice(&8u32.to_be_bytes());
+    flat_psd.extend_from_slice(&8u32.to_be_bytes());
+    flat_psd.extend_from_slice(&8u16.to_be_bytes());
+    flat_psd.extend_from_slice(&3u16.to_be_bytes());
+    flat_psd.extend_from_slice(&0u32.to_be_bytes()); // color mode data
+    flat_psd.extend_from_slice(&0u32.to_be_bytes()); // resources
+    flat_psd.extend_from_slice(&0u32.to_be_bytes()); // layer/mask section = 0
+    flat_psd.extend_from_slice(&1u16.to_be_bytes()); // composite compression = PackBits
+    let r_row = encode_packbits_row(&[200u8; 8]);
+    let g_row = encode_packbits_row(&[100u8; 8]);
+    let b_row = encode_packbits_row(&[50u8; 8]);
+    for row in std::iter::repeat_n(&r_row, 8)
+        .chain(std::iter::repeat_n(&g_row, 8))
+        .chain(std::iter::repeat_n(&b_row, 8))
+    {
+        flat_psd.extend_from_slice(&(row.len() as u16).to_be_bytes());
+    }
+    for row in std::iter::repeat_n(&r_row, 8)
+        .chain(std::iter::repeat_n(&g_row, 8))
+        .chain(std::iter::repeat_n(&b_row, 8))
+    {
+        flat_psd.extend_from_slice(row);
+    }
+    let flat_doc = import_psd_bytes(&flat_psd, "flat_fallback").unwrap();
+    let ft = flat_doc.layers[&flat_doc.active].tiles[&TileKey::new(0, 0)].to_vec();
+    assert_eq!(&ft[0..4], &[200, 100, 50, 255]);
+
+    // 3. Reject header/manifest mask mismatch & duplicate tile coordinates
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("header_check.inkstone");
+    let mut doc = PaintingDocument::blank(256, 256, false, CanvasColorSpace::SRgb, 300).unwrap();
+    let active = doc.active;
+    doc.layers
+        .get_mut(&active)
+        .unwrap()
+        .tiles
+        .insert(TileKey::new(0, 0), TilePayload::Solid(0xFF11_2233));
+    write_inkstone(&doc, &path).unwrap();
+    let mut v2_as_v3 = fs::read(&path).unwrap();
+    v2_as_v3[..MAGIC_V3.len()].copy_from_slice(MAGIC_V3);
+    assert!(
+        read_inkstone_bytes(&v2_as_v3).is_err(),
+        "INKSTONE03 without masks must be rejected"
+    );
+}

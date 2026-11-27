@@ -1,0 +1,73 @@
+# Rust / Cargo
+core/target/
+core/Cargo.lock.bak
+**/*.rs.bk
+*.pdb
+!core/crates/inkstone-ffi/include/**
+
+# .NET / WinUI 3 / MSBuild
+app/**/bin/
+app/**/obj/
+app/**/AppPackages/
+app/**/BundleArtifacts/
+app/**/TestResults/
+app/InkStone.App/NativeBin/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.nupkg
+*.snupkg
+*.msix
+*.msixbundle
+*.appx
+*.appxbundle
+*.cer
+*.pfx
+
+# Compiled shaders & native binaries
+core/shaders/compiled/
+*.dxil
+*.cso
+*.dll
+*.lib
+*.exp
+*.exe
+
+# Benchmarks & temporary artifacts
+/dist/
+/ui-captures/
+*.inkstone
+*.tmp
+*.log
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# IDE / Editors
+.vscode/
+.idea/
+
+# Local tools, agent instructions and machine-specific settings
+.agents/
+.codex/
+.claude/
+.gemini/
+.cursor/
+.aws/
+AGENTS.md
+AGENTS.override.md
+CLAUDE.md
+GEMINI.md
+.gitconfig
+.git-credentials
+.mailmap
+.env
+.env.*
+!.env.example
+*.local
+*.key
+*.pem
+*.p12
+._*

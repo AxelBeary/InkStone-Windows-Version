@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/inkstone-gpu",
+    "crates/inkstone-io",
+    "crates/inkstone-engine",
+    "crates/inkstone-ffi",
+    "crates/inkstone-bench",
+]
+
+[workspace.package]
+version = "1.0.1"
+edition = "2021"
+authors = ["TigerMaxxin"]
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+inkstone-gpu = { path = "crates/inkstone-gpu" }
+inkstone-io = { path = "crates/inkstone-io" }
+inkstone-engine = { path = "crates/inkstone-engine" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = 1

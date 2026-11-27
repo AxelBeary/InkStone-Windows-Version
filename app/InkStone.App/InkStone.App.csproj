@@ -1,0 +1,87 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>InkStone.App</RootNamespace>
+    <AssemblyName>InkStone.App</AssemblyName>
+    <Product>InkStone Windows Version</Product>
+    <AssemblyTitle>InkStone Windows Version</AssemblyTitle>
+    <Version>1.0.1</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Company>TigerMaxxin</Company>
+    <Copyright>© TigerMaxxin 2026</Copyright>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\InkStone.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.2.0" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(InkStoneRuntimeVersion)' != ''">
+    <FrameworkReference Update="Microsoft.NETCore.App" RuntimeFrameworkVersion="$(InkStoneRuntimeVersion)" />
+    <KnownAppHostPack Update="Microsoft.NETCore.App" AppHostPackVersion="$(InkStoneRuntimeVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\InkStone.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\InkStoneLogo.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\licenses\**\*" Link="licenses\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Use the native build for this configuration when it is available. -->
+  <PropertyGroup>
+    <_CargoProfile Condition="'$(Configuration)' == 'Release'">release</_CargoProfile>
+    <_CargoProfile Condition="'$(Configuration)' != 'Release'">debug</_CargoProfile>
+    <_StagedNativeDll>$(MSBuildProjectDirectory)\NativeBin\x64\inkstone_core.dll</_StagedNativeDll>
+    <_CargoNativeDll>$(MSBuildProjectDirectory)\..\..\core\target\$(_CargoProfile)\inkstone_core.dll</_CargoNativeDll>
+    <_CargoFallbackDll>$(MSBuildProjectDirectory)\..\..\core\target\debug\inkstone_core.dll</_CargoFallbackDll>
+    <_NativeDll Condition="Exists('$(_CargoNativeDll)')">$(_CargoNativeDll)</_NativeDll>
+    <_NativeDll Condition="'$(_NativeDll)' == '' and Exists('$(_StagedNativeDll)')">$(_StagedNativeDll)</_NativeDll>
+    <_NativeDll Condition="'$(_NativeDll)' == '' and Exists('$(_CargoFallbackDll)')">$(_CargoFallbackDll)</_NativeDll>
+    <_NativePdb Condition="'$(_NativeDll)' != ''">$([System.IO.Path]::ChangeExtension('$(_NativeDll)', '.pdb'))</_NativePdb>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Condition="'$(_NativeDll)' != ''" Include="$(_NativeDll)" Link="inkstone_core.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Condition="Exists('$(_NativePdb)')" Include="$(_NativePdb)" Link="inkstone_core.pdb">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+  <!-- The unpackaged build generates XBFs and a PRI after the SDK collects publish items. -->
+  <Target Name="IncludeCompiledWinUIResources" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <_CompiledWinUIResource Include="$(TargetDir)**\*.xbf" Exclude="$(TargetDir)publish\**;$(PublishDir)**" />
+      <_CompiledWinUIResource Include="$(TargetDir)$(AssemblyName).pri" />
+      <ResolvedFileToPublish Include="@(_CompiledWinUIResource)">
+        <RelativePath>%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

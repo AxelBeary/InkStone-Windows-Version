@@ -1,0 +1,394 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="InkStone.App.Views.StudioView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:InkStone.App.Controls"
+    xmlns:views="using:InkStone.App.Views">
+
+    <UserControl.Resources>
+        <Style x:Key="ViewportReadoutStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <!-- Studio workspace and status bar -->
+    <Grid x:Name="StudioRootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="32" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="WorkspaceRowGrid" SizeChanged="WorkspaceRowGrid_SizeChanged">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ToolRailColumn" Width="48" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="SplitterColumn" Width="6" />
+                <ColumnDefinition x:Name="InspectorColumn" Width="304" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Col 0: Docked Left Fluent Tool Rail + Bottom FG/BG Color Swatches -->
+            <Grid
+                Grid.Column="0"
+                Background="Transparent">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <ScrollViewer
+                    x:Name="ToolRailScroll"
+                    Grid.Row="0"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled"
+                    SizeChanged="ToolRailScroll_SizeChanged"
+                    Padding="0,4">
+                    <StackPanel x:Name="ToolRailStack" Spacing="2" HorizontalAlignment="Center" />
+                </ScrollViewer>
+
+                <!-- Docked FG/BG Swatches at Bottom of Tool Rail -->
+                <StackPanel Grid.Row="1" Padding="0,4,0,8" Spacing="6" HorizontalAlignment="Center">
+                    <Rectangle Width="28" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                    <Grid Width="38" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Button
+                            x:Name="BgColorSwatchButton"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="24"
+                            Height="24"
+                            Padding="0"
+                            BorderThickness="0"
+                            CornerRadius="4"
+                            HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Click="BgSwatch_Click"
+                            AutomationProperties.AutomationId="BtnRailBgColor"
+                            AutomationProperties.Name="背景色，点击交换前景色与背景色"
+                            ToolTipService.ToolTip="背景色 · 点击或按 X 交换颜色">
+                            <Border x:Name="RailBackgroundSwatch" Width="18" Height="18" CornerRadius="3" BorderThickness="1" />
+                        </Button>
+                        <Button
+                            x:Name="FgColorSwatchButton"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="24"
+                            Height="24"
+                            Padding="0"
+                            BorderThickness="0"
+                            CornerRadius="4"
+                            HorizontalContentAlignment="Right"
+                            VerticalContentAlignment="Bottom"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Click="FgSwatch_Click"
+                            AutomationProperties.AutomationId="BtnRailFgColor"
+                            AutomationProperties.Name="前景色，点击打开调色板"
+                            ToolTipService.ToolTip="前景色 · 点击打开颜色面板">
+                            <Border x:Name="RailForegroundSwatch" Width="22" Height="22" CornerRadius="4" BorderThickness="1" />
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Grid>
+
+            <controls:CanvasControl x:Name="Canvas" Grid.Column="1" />
+            <views:BottomBar x:Name="BottomToolBar" Grid.Column="1"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,12" />
+
+            <!-- Col 2: Resizable Vertical Splitter between Canvas & Inspector -->
+            <controls:SplitterBorder
+                x:Name="InspectorSplitter"
+                Grid.Column="2"
+                Background="Transparent"
+                PointerPressed="Splitter_PointerPressed"
+                PointerMoved="Splitter_PointerMoved"
+                PointerReleased="Splitter_PointerReleased"
+                PointerCaptureLost="Splitter_PointerCaptureLost"
+                DoubleTapped="Splitter_DoubleTapped"
+                AutomationProperties.AutomationId="InspectorWidthSplitter"
+                AutomationProperties.Name="调整检查器宽度"
+                ToolTipService.ToolTip="拖动调整检查器宽度，双击恢复默认">
+                <Border
+                    Width="2"
+                    Height="32"
+                    CornerRadius="1"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            </controls:SplitterBorder>
+
+            <!-- Col 3: Right Collapsible Inspector hosting @winui-panels -->
+            <Grid
+                x:Name="InspectorContainer"
+                Grid.Column="3">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="UpperInspectorRow" Height="1.05*" MinHeight="180" />
+                    <RowDefinition Height="6" />
+                    <RowDefinition x:Name="LowerInspectorRow" Height="*" MinHeight="180" />
+                </Grid.RowDefinitions>
+
+                <!-- Upper Inspector Section: Color / Brush Studio / Gradient -->
+                <Grid Grid.Row="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Padding="8,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <SelectorBar
+                            x:Name="UpperSelectorBar"
+                            SelectionChanged="UpperSelectorBar_SelectionChanged"
+                            AutomationProperties.AutomationId="InspectorUpperTabs"
+                            AutomationProperties.Name="检查器上部选项卡">
+                            <SelectorBarItem x:Name="TabColorItem" Text="颜色" IsSelected="True" />
+                            <SelectorBarItem x:Name="TabToolItem" Text="笔刷设置" />
+                        </SelectorBar>
+
+                        <Button
+                            x:Name="DetachUpperButton"
+                            Grid.Column="1"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="28"
+                            Height="28"
+                            VerticalAlignment="Center"
+                            Padding="0"
+                            CornerRadius="4"
+                            Click="DetachUpper_Click"
+                            AutomationProperties.AutomationId="BtnDetachUpperPanel"
+                            AutomationProperties.Name="悬浮当前上部面板"
+                            ToolTipService.ToolTip="拆出为独立悬浮窗口">
+                            <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <Grid x:Name="UpperPanelHost" Grid.Row="1">
+                        <ContentPresenter x:Name="ColorPanelSlot" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                        <ContentPresenter x:Name="BrushStudioPanelSlot" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                        <ContentPresenter x:Name="GradientPanelSlot" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+
+                        <StackPanel
+                            x:Name="UpperDetachedNotice"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="8">
+                            <TextBlock
+                                Text="此面板已在悬浮窗口中打开"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource InspectorSecondaryTextBrush}"
+                                HorizontalAlignment="Center" />
+                            <Button
+                                Content="收回侧边栏"
+                                Click="DockUpper_Click"
+                                HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+
+                <!-- Horizontal Inner Splitter -->
+                <controls:SplitterBorder
+                    x:Name="InnerRowSplitter"
+                    Grid.Row="1"
+                    Background="Transparent"
+                    PointerPressed="RowSplitter_PointerPressed"
+                    PointerMoved="RowSplitter_PointerMoved"
+                    PointerReleased="RowSplitter_PointerReleased"
+                    PointerCaptureLost="RowSplitter_PointerCaptureLost"
+                    AutomationProperties.AutomationId="InspectorRowSplitter"
+                    AutomationProperties.Name="调整上下检查器高度"
+                    ToolTipService.ToolTip="拖动调整上下分区高度">
+                    <Border Width="32" Height="2" CornerRadius="1" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                </controls:SplitterBorder>
+
+                <!-- Lower Inspector Section: Layers / Brush Library -->
+                <Grid Grid.Row="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Padding="8,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <SelectorBar
+                            x:Name="LowerSelectorBar"
+                            SelectionChanged="LowerSelectorBar_SelectionChanged"
+                            AutomationProperties.AutomationId="InspectorLowerTabs"
+                            AutomationProperties.Name="图层与笔刷库选项卡">
+                            <SelectorBarItem x:Name="TabLayersItem" Text="图层" IsSelected="True" />
+                            <SelectorBarItem x:Name="TabLibraryItem" Text="笔刷库" />
+                        </SelectorBar>
+
+                        <Button
+                            x:Name="DetachLowerButton"
+                            Grid.Column="1"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="28"
+                            Height="28"
+                            VerticalAlignment="Center"
+                            Padding="0"
+                            CornerRadius="4"
+                            Click="DetachLower_Click"
+                            AutomationProperties.AutomationId="BtnDetachLowerPanel"
+                            AutomationProperties.Name="悬浮当前下部面板"
+                            ToolTipService.ToolTip="拆出为独立悬浮窗口">
+                            <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <Grid x:Name="LowerPanelHost" Grid.Row="1">
+                        <ContentPresenter x:Name="LayersPanelSlot" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                        <ContentPresenter x:Name="BrushLibraryPanelSlot" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+
+                        <StackPanel
+                            x:Name="LowerDetachedNotice"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="8">
+                            <TextBlock
+                                Text="此面板已在悬浮窗口中打开"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource InspectorSecondaryTextBrush}"
+                                HorizontalAlignment="Center" />
+                            <Button
+                                Content="收回侧边栏"
+                                Click="DockLower_Click"
+                                HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- Bottom status bar -->
+        <Grid
+            Grid.Row="1"
+            Padding="12,0,8,0"
+            Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: Active Layer Status -->
+            <Grid Grid.Column="0" ColumnSpacing="8" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE81E;" FontSize="12" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                <TextBlock
+                    x:Name="StatusBarLayerText"
+                    Grid.Column="1"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                    TextTrimming="CharacterEllipsis"
+                    Text="图层 1" />
+            </Grid>
+
+            <!-- Right: Orientation Reset, Flip H, Zoom DropDownButton -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button
+                    x:Name="OrientationResetButton"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    Height="24"
+                    Padding="6,0"
+                    CornerRadius="4"
+                    IsEnabled="False"
+                    Click="OrientationReset_Click"
+                    AutomationProperties.AutomationId="BtnResetOrientation"
+                    AutomationProperties.Name="重置画布旋转与翻转"
+                    AutomationProperties.ItemStatus="0°"
+                    ToolTipService.ToolTip="点击重置画布旋转与翻转 (\)">
+                    <Grid ColumnSpacing="4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="12" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE72C;" FontSize="11" />
+                        <Grid Grid.Column="1">
+                            <TextBlock Style="{StaticResource ViewportReadoutStyle}" Text="-180°" Opacity="0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock x:Name="OrientationText" Style="{StaticResource ViewportReadoutStyle}" Text="0°" />
+                        </Grid>
+                        <PathIcon
+                            x:Name="VerticalFlipIndicator"
+                            Grid.Column="2"
+                            Width="12"
+                            Height="12"
+                            VerticalAlignment="Center"
+                            Data="F0 M7.5,1 H8.5 V15 H7.5 Z M2,12 L6,4 V12 Z M10,4 L14,12 H10 Z M11,7.8 L12.6,11 H11 Z"
+                            RenderTransformOrigin="0.5,0.5"
+                            Opacity="0"
+                            AutomationProperties.AccessibilityView="Raw">
+                            <PathIcon.RenderTransform>
+                                <RotateTransform Angle="90" />
+                            </PathIcon.RenderTransform>
+                        </PathIcon>
+                    </Grid>
+                </Button>
+
+                <ToggleButton
+                    x:Name="FlipHButton"
+                    Width="28"
+                    Height="24"
+                    Padding="0"
+                    CornerRadius="4"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="FlipH_Click"
+                    AutomationProperties.AutomationId="BtnFlipViewH"
+                    AutomationProperties.Name="水平翻转视图"
+                    ToolTipService.ToolTip="水平翻转视图 (F)">
+                    <PathIcon Width="14" Height="14" Data="F0 M7.5,1 H8.5 V15 H7.5 Z M2,12 L6,4 V12 Z M10,4 L14,12 H10 Z M11,7.8 L12.6,11 H11 Z" />
+                </ToggleButton>
+
+                <Rectangle Width="1" Height="14" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                <DropDownButton
+                    x:Name="ZoomDropDown"
+                    Height="24"
+                    Padding="8,0"
+                    CornerRadius="4"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    AutomationProperties.AutomationId="BtnZoomMenu"
+                    AutomationProperties.Name="画布缩放"
+                    AutomationProperties.ItemStatus="100.0%"
+                    ToolTipService.ToolTip="画布缩放">
+                    <DropDownButton.Content>
+                        <Grid>
+                            <TextBlock Style="{StaticResource ViewportReadoutStyle}" FontWeight="SemiBold" Text="0000000.0%" Opacity="0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock x:Name="ZoomPercentText" Style="{StaticResource ViewportReadoutStyle}" FontWeight="SemiBold" Text="100.0%" />
+                        </Grid>
+                    </DropDownButton.Content>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="Top">
+                            <MenuFlyoutItem Text="适合窗口 (Ctrl+0)" Click="ZoomFit_Click" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="25%" Tag="0.25" Click="ZoomPreset_Click" />
+                            <MenuFlyoutItem Text="50%" Tag="0.5" Click="ZoomPreset_Click" />
+                            <MenuFlyoutItem Text="100% (Ctrl+1)" Tag="1.0" Click="ZoomPreset_Click" />
+                            <MenuFlyoutItem Text="200%" Tag="2.0" Click="ZoomPreset_Click" />
+                            <MenuFlyoutItem Text="400%" Tag="4.0" Click="ZoomPreset_Click" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="重置旋转与翻转 (\)" Click="OrientationReset_Click" />
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

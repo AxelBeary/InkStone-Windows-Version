@@ -1,0 +1,141 @@
+<UserControl
+    x:Class="InkStone.App.Views.LayersPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Loaded="OnLoaded"
+    Unloaded="OnUnloaded">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Controls: Blend Mode + Opacity + More Menu -->
+        <Grid Grid.Row="0" Padding="10,8,10,6" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="96" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <ComboBox
+                x:Name="BlendCombo"
+                Grid.Column="0"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center"
+                SelectionChanged="OnBlendSelectionChanged"
+                DropDownOpened="OnBlendDropDownOpened"
+                DropDownClosed="OnBlendDropDownClosed"
+                AutomationProperties.AutomationId="LayersBlendCombo"
+                AutomationProperties.Name="图层混合模式" />
+
+            <StackPanel Grid.Column="1" Spacing="0" VerticalAlignment="Center">
+                <Grid>
+                    <TextBlock
+                        Text="不透明度"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                    <TextBlock
+                        x:Name="OpacityPercentText"
+                        HorizontalAlignment="Right"
+                        Style="{StaticResource CaptionTextBlockStyle}" />
+                </Grid>
+                <Slider
+                    x:Name="LayerOpacitySlider"
+                    Minimum="0"
+                    Maximum="100"
+                    ValueChanged="OnOpacitySliderChanged"
+                    PointerPressed="OnOpacitySliderPointerPressed"
+                    PointerReleased="OnOpacitySliderPointerReleased"
+                    PointerCaptureLost="OnOpacitySliderCaptureLost"
+                    AutomationProperties.AutomationId="LayersOpacitySlider"
+                    AutomationProperties.Name="图层不透明度" />
+            </StackPanel>
+
+            <Button
+                x:Name="MoreActionsButton"
+                Grid.Column="2"
+                Width="28"
+                Height="28"
+                Padding="0"
+                VerticalAlignment="Center"
+                ToolTipService.ToolTip="图层操作菜单"
+                AutomationProperties.AutomationId="LayersMoreActionsButton"
+                AutomationProperties.Name="图层操作">
+                <Button.Flyout>
+                    <MenuFlyout x:Name="LayerActionsFlyout" Opening="OnLayerActionsFlyoutOpening">
+                        <MenuFlyoutItem Text="新建图层" Click="OnAddPaintClick" />
+                        <MenuFlyoutItem Text="新建图层组" Click="OnAddGroupClick" />
+                        <MenuFlyoutItem x:Name="MenuGroupActiveItem" Text="从图层建立组" Click="OnGroupActiveClick" />
+                        <MenuFlyoutItem Text="复制图层" Click="OnDuplicateClick" />
+                        <MenuFlyoutItem Text="重命名图层…" Click="OnRenameActiveClick" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="向下合并" Click="OnMergeDownClick" />
+                        <MenuFlyoutItem x:Name="MenuMergeGroupItem" Text="合并图层组" Click="OnMergeGroupClick" />
+                        <MenuFlyoutItem Text="合并可见图层" Click="OnMergeVisibleClick" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="MenuClipItem" Text="剪切蒙版" Click="OnClipClick" />
+                        <MenuFlyoutItem x:Name="MenuAlphaLockItem" Text="锁定透明像素" Click="OnAlphaLockClick" />
+                        <MenuFlyoutSubItem x:Name="MenuMaskSub" Text="图层蒙版">
+                            <MenuFlyoutItem Text="添加白色蒙版（显示全部）" Click="OnCreateMaskWhiteClick" />
+                            <MenuFlyoutItem Text="添加黑色蒙版（隐藏全部）" Click="OnCreateMaskBlackClick" />
+                            <MenuFlyoutItem x:Name="MenuMaskRevealSel" Text="从选区显示" Click="OnCreateMaskRevealClick" />
+                            <MenuFlyoutItem x:Name="MenuMaskHideSel" Text="从选区隐藏" Click="OnCreateMaskHideClick" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem x:Name="MenuMaskSolo" Text="单独预览蒙版 (Alt+点击)" Click="OnToggleMaskSoloClick" />
+                            <MenuFlyoutItem x:Name="MenuMaskEnable" Text="启用/停用蒙版 (Shift+点击)" Click="OnToggleMaskEnabledClick" />
+                            <MenuFlyoutItem x:Name="MenuMaskInvert" Text="反相蒙版" Click="OnInvertMaskClick" />
+                            <MenuFlyoutItem x:Name="MenuMaskApply" Text="应用蒙版" Click="OnApplyMaskClick" />
+                            <MenuFlyoutItem x:Name="MenuMaskRemove" Text="移除蒙版" Click="OnRemoveMaskClick" />
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="删除图层" Click="OnDeleteClick" />
+                    </MenuFlyout>
+                </Button.Flyout>
+                <FontIcon Glyph="&#xE712;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="12" />
+            </Button>
+        </Grid>
+
+        <!-- Hierarchical Layer Tree -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="6,2,6,4">
+            <StackPanel x:Name="LayersHost" Spacing="2" />
+        </ScrollViewer>
+
+        <!-- Bottom Action Toolbar -->
+        <Grid Grid.Row="2" Padding="8,5">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0" HorizontalAlignment="Stretch" Padding="0,6" Style="{StaticResource SubtleButtonStyle}" Click="OnAddPaintClick" ToolTipService.ToolTip="新建图层" AutomationProperties.AutomationId="LayersAddPaintButton" AutomationProperties.Name="新建图层">
+                <FontIcon Glyph="&#xE710;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
+            </Button>
+            <Button Grid.Column="1" HorizontalAlignment="Stretch" Padding="0,6" Style="{StaticResource SubtleButtonStyle}" Click="OnAddGroupClick" ToolTipService.ToolTip="新建图层组" AutomationProperties.AutomationId="LayersAddGroupButton" AutomationProperties.Name="新建图层组">
+                <FontIcon Glyph="&#xE8F4;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
+            </Button>
+            <ToggleButton x:Name="ClipToggleButton" Grid.Column="2" HorizontalAlignment="Stretch" Padding="0,6" BorderThickness="0" Click="OnClipClick" ToolTipService.ToolTip="剪切蒙版 (Ctrl+Alt+G)" AutomationProperties.AutomationId="LayersClipButton" AutomationProperties.Name="剪切蒙版">
+                <FontIcon Glyph="&#xE751;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
+            </ToggleButton>
+            <ToggleButton x:Name="AlphaLockToggleButton" Grid.Column="3" HorizontalAlignment="Stretch" Padding="0,6" BorderThickness="0" Click="OnAlphaLockClick" ToolTipService.ToolTip="锁定透明像素 (/)" AutomationProperties.AutomationId="LayersAlphaLockButton" AutomationProperties.Name="锁定透明像素">
+                <FontIcon Glyph="&#xE72E;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
+            </ToggleButton>
+            <Button Grid.Column="4" HorizontalAlignment="Stretch" Padding="0,6" Style="{StaticResource SubtleButtonStyle}" Click="OnDuplicateClick" ToolTipService.ToolTip="复制图层 (Ctrl+J)" AutomationProperties.AutomationId="LayersDuplicateButton" AutomationProperties.Name="复制图层">
+                <FontIcon Glyph="&#xE8C8;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
+            </Button>
+            <ToggleButton x:Name="MaskToggleButton" Grid.Column="5" HorizontalAlignment="Stretch" Padding="0,6" BorderThickness="0" Click="OnQuickMaskClick" ToolTipService.ToolTip="添加或编辑图层蒙版" AutomationProperties.AutomationId="LayersMaskButton" AutomationProperties.Name="图层蒙版">
+                <FontIcon Glyph="&#xE91B;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
+            </ToggleButton>
+            <Button Grid.Column="6" HorizontalAlignment="Stretch" Padding="0,6" Style="{StaticResource SubtleButtonStyle}" Click="OnDeleteClick" ToolTipService.ToolTip="删除图层" AutomationProperties.AutomationId="LayersDeleteButton" AutomationProperties.Name="删除图层">
+                <FontIcon Glyph="&#xE74D;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
+            </Button>
+        </Grid>
+    </Grid>
+</UserControl>

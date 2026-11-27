@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application
+    x:Class="InkStone.App.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Semantic InkStone theme brushes: explicit Light, Dark, and HighContrast dictionaries -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="WindowSurfaceBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="CanvasMatteBrush" Color="#FFE5E6E8" />
+                    <StaticResource x:Key="CommandBarBackgroundOpen" ResourceKey="WindowSurfaceBrush" />
+                    <StaticResource x:Key="CommandBarBorderBrushOpen" ResourceKey="WindowSurfaceBrush" />
+                    <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="WindowSurfaceBrush" />
+                    <StaticResource x:Key="NavigationViewContentBackground" ResourceKey="WindowSurfaceBrush" />
+                    <StaticResource x:Key="NavigationViewContentGridBorderBrush" ResourceKey="WindowSurfaceBrush" />
+                    <SolidColorBrush x:Key="FloatingChromeBrush" Color="#F2FAFBFC" />
+                    <SolidColorBrush x:Key="FloatingChromeBorderBrush" Color="#1F000000" />
+                    <SolidColorBrush x:Key="InspectorSecondaryTextBrush" Color="#FF52575E" />
+                    <SolidColorBrush x:Key="ToolActiveBackgroundBrush" Color="#1A0067C0" />
+                    <SolidColorBrush x:Key="ToolActiveForegroundBrush" Color="#FF005A9E" />
+                    <SolidColorBrush x:Key="LayerSelectedBrush" Color="#260067C0" />
+                    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="CardBorderBrush" Color="#14000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="WindowSurfaceBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="CanvasMatteBrush" Color="#FF1F2022" />
+                    <StaticResource x:Key="CommandBarBackgroundOpen" ResourceKey="WindowSurfaceBrush" />
+                    <StaticResource x:Key="CommandBarBorderBrushOpen" ResourceKey="WindowSurfaceBrush" />
+                    <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="WindowSurfaceBrush" />
+                    <StaticResource x:Key="NavigationViewContentBackground" ResourceKey="WindowSurfaceBrush" />
+                    <StaticResource x:Key="NavigationViewContentGridBorderBrush" ResourceKey="WindowSurfaceBrush" />
+                    <SolidColorBrush x:Key="FloatingChromeBrush" Color="#F22A2B2E" />
+                    <SolidColorBrush x:Key="FloatingChromeBorderBrush" Color="#24FFFFFF" />
+                    <SolidColorBrush x:Key="InspectorSecondaryTextBrush" Color="#FFB6BBC2" />
+                    <SolidColorBrush x:Key="ToolActiveBackgroundBrush" Color="#2E4CC2FF" />
+                    <SolidColorBrush x:Key="ToolActiveForegroundBrush" Color="#FF7CD4FF" />
+                    <SolidColorBrush x:Key="LayerSelectedBrush" Color="#334CC2FF" />
+                    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#FF2B2C30" />
+                    <SolidColorBrush x:Key="CardBorderBrush" Color="#17FFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <StaticResource x:Key="WindowSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="CanvasMatteBrush" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="CommandBarBackgroundOpen" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="CommandBarBorderBrushOpen" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="NavigationViewContentBackground" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="NavigationViewContentGridBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="FloatingChromeBrush" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="FloatingChromeBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="InspectorSecondaryTextBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="ToolActiveBackgroundBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                    <StaticResource x:Key="ToolActiveForegroundBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
+                    <StaticResource x:Key="LayerSelectedBrush" ResourceKey="SystemColorHighlightColorBrush" />
+                    <StaticResource x:Key="CardSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="CardBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <Style x:Key="ChromeToggleButtonStyle" TargetType="ToggleButton">
+                <Setter Property="Height" Value="28" />
+                <Setter Property="Padding" Value="8,0" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

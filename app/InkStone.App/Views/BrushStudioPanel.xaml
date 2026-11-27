@@ -1,0 +1,317 @@
+<UserControl
+    x:Class="InkStone.App.Views.BrushStudioPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:InkStone.App.Controls"
+    Loaded="OnLoaded"
+    Unloaded="OnUnloaded">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header: Preset Name + Live GPU Stroke Preview + Library Shortcut -->
+        <Grid
+            Grid.Row="0"
+            Padding="12,8"
+            ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock
+                x:Name="PresetNameText"
+                Grid.Column="0"
+                MaxWidth="110"
+                TextTrimming="CharacterEllipsis"
+                VerticalAlignment="Center"
+                Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+            <Border
+                Grid.Column="1"
+                Height="26"
+                CornerRadius="6"
+                Padding="4,2"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <controls:BrushPreviewControl
+                    x:Name="LivePreviewControl"
+                    RenderWidth="168"
+                    RenderHeight="34"
+                    TrackLiveActiveBrush="True" />
+            </Border>
+
+            <Button
+                Grid.Column="2"
+                Width="28"
+                Height="26"
+                Padding="0"
+                Click="OnOpenLibraryClick"
+                ToolTipService.ToolTip="打开笔刷库"
+                AutomationProperties.AutomationId="BrushStudioOpenLibraryButton"
+                AutomationProperties.Name="打开笔刷库">
+                <FontIcon Glyph="&#xE8F1;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="12" />
+            </Button>
+        </Grid>
+
+        <!-- Parameters Scroll -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="12,8,12,12">
+            <StackPanel Spacing="10">
+                <!-- Section: 笔尖与笔触 + Reset -->
+                <Grid>
+                    <TextBlock
+                        Text="笔尖与笔触"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        FontWeight="SemiBold"
+                        Foreground="{ThemeResource InspectorSecondaryTextBrush}"
+                        VerticalAlignment="Center" />
+                    <Button
+                        HorizontalAlignment="Right"
+                        Padding="8,3"
+                        Click="OnResetPresetClick"
+                        ToolTipService.ToolTip="恢复当前笔刷预设的参数"
+                        AutomationProperties.AutomationId="BrushStudioResetButton"
+                        AutomationProperties.Name="重置笔刷参数">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <FontIcon Glyph="&#xE72C;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" />
+                            <TextBlock Text="重置" FontSize="11.5" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <!-- Tip Shape Selector (5 shapes) -->
+                <Grid ColumnSpacing="3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ToggleButton x:Name="TipRoundBtn" Grid.Column="0" Content="圆形" Tag="0" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnTipShapeClick" AutomationProperties.Name="圆形笔尖" />
+                    <ToggleButton x:Name="TipFlatBtn" Grid.Column="1" Content="扁平" Tag="1" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnTipShapeClick" AutomationProperties.Name="扁平笔尖" />
+                    <ToggleButton x:Name="TipBristleBtn" Grid.Column="2" Content="鬃毛" Tag="2" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnTipShapeClick" AutomationProperties.Name="鬃毛笔尖" />
+                    <ToggleButton x:Name="TipGrainBtn" Grid.Column="3" Content="炭笔颗粒" Tag="3" FontSize="11" Padding="6,4" Click="OnTipShapeClick" AutomationProperties.Name="炭笔颗粒笔尖" />
+                    <ToggleButton x:Name="TipTriangleBtn" Grid.Column="4" Content="钝三角" Tag="4" FontSize="11" Padding="6,4" Click="OnTipShapeClick" AutomationProperties.Name="钝三角笔尖" />
+                </Grid>
+
+                <!-- Compass Angle Dial + Roundness / Angle / Follow Direction -->
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="92" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Interactive Angle Dial -->
+                    <Border
+                        x:Name="DialHost"
+                        Grid.Column="0"
+                        Width="92"
+                        Height="92"
+                        CornerRadius="46"
+                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        IsTabStop="True"
+                        UseSystemFocusVisuals="True"
+                        ToolTipService.ToolTip="拖动调节笔尖角度 · 按住 Shift 吸附 15°"
+                        AutomationProperties.AutomationId="BrushTipAngleDial"
+                        AutomationProperties.Name="笔尖角度罗盘"
+                        PointerPressed="OnDialPointerPressed"
+                        PointerMoved="OnDialPointerMoved"
+                        PointerReleased="OnDialPointerReleased"
+                        PointerCaptureLost="OnDialPointerCaptureLost"
+                        KeyDown="OnDialKeyDown">
+                        <Canvas x:Name="DialCanvas" Width="90" Height="90">
+                            <Canvas Canvas.Left="45" Canvas.Top="45" IsHitTestVisible="False">
+                                <Canvas.RenderTransform>
+                                    <RotateTransform x:Name="DialRotation" />
+                                </Canvas.RenderTransform>
+                                <Canvas x:Name="DialTipPreview">
+                                    <Canvas.RenderTransform>
+                                        <ScaleTransform x:Name="DialTipScale" />
+                                    </Canvas.RenderTransform>
+                                    <Path x:Name="DialSilhouette" Width="48" Height="48" Canvas.Left="-24" Canvas.Top="-24" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <Path x:Name="DialTexture" Width="48" Height="48" Canvas.Left="-24" Canvas.Top="-24" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                                </Canvas>
+                                <Line X2="36" Stroke="{ThemeResource AccentFillColorDefaultBrush}" StrokeThickness="1.5" />
+                                <Ellipse Width="8" Height="8" Canvas.Left="32" Canvas.Top="-4"
+                                    Fill="{ThemeResource AccentFillColorDefaultBrush}" Stroke="{ThemeResource SolidBackgroundFillColorBaseBrush}" StrokeThickness="1" />
+                            </Canvas>
+                        </Canvas>
+                    </Border>
+
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <Grid>
+                            <TextBlock Text="圆度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="RoundnessValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="RoundnessSlider" Minimum="10" Maximum="100" ValueChanged="OnRoundnessChanged" AutomationProperties.Name="圆度" />
+
+                        <Grid>
+                            <TextBlock Text="角度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="AngleValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="AngleSlider" Minimum="0" Maximum="360" ValueChanged="OnAngleChanged" AutomationProperties.Name="角度" />
+
+                        <CheckBox
+                            x:Name="FollowDirectionCheck"
+                            Content="跟随笔向"
+                            Checked="OnFollowDirectionChanged"
+                            Unchecked="OnFollowDirectionChanged"
+                            ToolTipService.ToolTip="笔尖随手写笔倾斜方向或笔迹方向转动"
+                            AutomationProperties.Name="跟随笔向" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 2-Column Stroke Parameters -->
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="硬度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="HardnessValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="HardnessSlider" Minimum="0" Maximum="100" ValueChanged="OnHardnessChanged" AutomationProperties.Name="硬度" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="间距" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="SpacingValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="SpacingSlider" Minimum="2" Maximum="150" ValueChanged="OnSpacingChanged" AutomationProperties.Name="间距" />
+                    </StackPanel>
+                </Grid>
+
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="流量" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="FlowValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="FlowSlider" Minimum="1" Maximum="100" ValueChanged="OnFlowChanged" AutomationProperties.Name="流量" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="平滑度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="SmoothingValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="SmoothingSlider" Minimum="0" Maximum="100" ValueChanged="OnSmoothingChanged" AutomationProperties.Name="平滑度" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Charcoal Grain Controls (Visible when TipShape == Grain) -->
+                <Grid x:Name="GrainControlsPanel" Visibility="Collapsed" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="颗粒强度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="GrainIntensityValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="GrainIntensitySlider" Minimum="0" Maximum="100" ValueChanged="OnGrainIntensityChanged" AutomationProperties.Name="颗粒强度" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="颗粒大小" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="GrainSizeValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="GrainSizeSlider" Minimum="1.0" Maximum="4.0" StepFrequency="0.1" ValueChanged="OnGrainSizeChanged" AutomationProperties.Name="颗粒大小" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Section: 压感与倾角 -->
+                <TextBlock
+                    Text="压感与倾角"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+
+                <CheckBox
+                    x:Name="PressureSizeCheck"
+                    Content="压感控制大小"
+                    Checked="OnPressureSizeToggled"
+                    Unchecked="OnPressureSizeToggled"
+                    AutomationProperties.Name="压感控制大小" />
+
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="最小大小" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="MinSizeValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="MinSizeSlider" Minimum="0" Maximum="100" ValueChanged="OnMinSizeChanged" AutomationProperties.Name="最小大小" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="大小曲线" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="SizeCurveValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="SizeCurveSlider" Minimum="0.4" Maximum="2.2" StepFrequency="0.05" ValueChanged="OnSizeCurveChanged" AutomationProperties.Name="大小曲线" />
+                    </StackPanel>
+                </Grid>
+
+                <CheckBox
+                    x:Name="PressureOpacityCheck"
+                    Content="压感控制不透明度"
+                    Checked="OnPressureOpacityToggled"
+                    Unchecked="OnPressureOpacityToggled"
+                    ToolTipService.ToolTip="轻压时颜色更透明，重压时可达到设定的不透明度"
+                    AutomationProperties.Name="压感控制不透明度" />
+
+                <CheckBox
+                    x:Name="PressureFlowCheck"
+                    Content="压感控制流量"
+                    Checked="OnPressureFlowToggled"
+                    Unchecked="OnPressureFlowToggled"
+                    AutomationProperties.Name="压感控制流量" />
+
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="最小流量" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="MinFlowValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="MinFlowSlider" Minimum="0" Maximum="100" ValueChanged="OnMinFlowChanged" AutomationProperties.Name="最小流量" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2">
+                        <Grid>
+                            <TextBlock Text="流量曲线" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                            <TextBlock x:Name="FlowCurveValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="FlowCurveSlider" Minimum="0.4" Maximum="2.2" StepFrequency="0.05" ValueChanged="OnFlowCurveChanged" AutomationProperties.Name="流量曲线" />
+                    </StackPanel>
+                </Grid>
+
+                <CheckBox
+                    x:Name="TiltCheck"
+                    Content="倾角感应"
+                    Checked="OnTiltToggled"
+                    Unchecked="OnTiltToggled"
+                    AutomationProperties.Name="倾角感应" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

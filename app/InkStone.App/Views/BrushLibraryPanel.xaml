@@ -1,0 +1,98 @@
+<UserControl
+    x:Class="InkStone.App.Views.BrushLibraryPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Loaded="OnLoaded"
+    Unloaded="OnUnloaded">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="8,6,8,6">
+            <StackPanel x:Name="FoldersHost" Spacing="4" />
+        </ScrollViewer>
+
+        <TextBlock
+            x:Name="EmptySearchText"
+            Grid.Row="0"
+            Visibility="Collapsed"
+            Text="没有匹配的笔刷"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            Margin="0,24,0,0"
+            Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+
+        <!-- Footer Bar -->
+        <Grid Grid.Row="1" Padding="8,6" ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button
+                x:Name="SavePresetButton"
+                Grid.Column="0"
+                Padding="8,5"
+                Click="OnSaveNewBrushClick"
+                ToolTipService.ToolTip="保存当前画笔及其参数"
+                AutomationProperties.AutomationId="BrushSaveNewButton"
+                AutomationProperties.Name="存为新笔刷">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <FontIcon Glyph="&#xE710;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" />
+                    <TextBlock x:Name="SavePresetLabel" Text="存为新笔刷" FontSize="12" />
+                </StackPanel>
+            </Button>
+
+            <Button
+                x:Name="ManageButton"
+                Grid.Column="1"
+                Width="30"
+                Height="28"
+                Padding="0"
+                ToolTipService.ToolTip="管理笔刷"
+                AutomationProperties.AutomationId="BrushManageButton"
+                AutomationProperties.Name="管理笔刷">
+                <Button.Flyout>
+                    <MenuFlyout x:Name="ManageMenuFlyout">
+                        <MenuFlyoutItem x:Name="MenuResetItem" Text="重置当前笔刷参数" Click="OnResetPresetClick" />
+                        <MenuFlyoutSeparator x:Name="MenuCustomSep" />
+                        <MenuFlyoutItem x:Name="MenuRenameItem" Text="重命名自定义笔刷…" Click="OnRenameCustomClick" />
+                        <MenuFlyoutItem x:Name="MenuDeleteItem" Text="删除自定义笔刷…" Click="OnDeleteCustomClick" />
+                    </MenuFlyout>
+                </Button.Flyout>
+                <FontIcon Glyph="&#xE712;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="12" />
+            </Button>
+
+            <!-- Inline Search Control -->
+            <Grid Grid.Column="3">
+                <Button
+                    x:Name="SearchOpenButton"
+                    Width="30"
+                    Height="28"
+                    Padding="0"
+                    Click="OnSearchOpenClick"
+                    ToolTipService.ToolTip="搜索笔刷 (Ctrl+F)"
+                    AutomationProperties.AutomationId="BrushSearchOpenButton"
+                    AutomationProperties.Name="搜索笔刷">
+                    <FontIcon Glyph="&#xE721;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="12" />
+                </Button>
+                <TextBox
+                    x:Name="SearchBox"
+                    Visibility="Collapsed"
+                    Width="156"
+                    FontSize="12"
+                    PlaceholderText="搜索所有笔刷"
+                    TextChanged="OnSearchTextChanged"
+                    KeyDown="OnSearchBoxKeyDown"
+                    LostFocus="OnSearchBoxLostFocus"
+                    AutomationProperties.AutomationId="BrushInlineSearchBox"
+                    AutomationProperties.Name="搜索所有笔刷" />
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

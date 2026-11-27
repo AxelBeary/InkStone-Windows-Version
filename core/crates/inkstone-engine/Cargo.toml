@@ -1,0 +1,19 @@
+[package]
+name = "inkstone-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+inkstone-gpu.workspace = true
+inkstone-io.workspace = true
+bytemuck = { version = "1", features = ["derive"] }
+lzfse_rust = "0.2"
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }

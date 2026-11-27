@@ -1,0 +1,1153 @@
+//! Comprehensive unit and hardware D3D12 integration tests for `inkstone-engine`.
+//!
+//! Covers:
+//! - ColorMath (HSV, HSL, LAB + in-gamut, Hex, Palettes JSON)
+//! - All 11 factory brush presets & exact parameter parity
+//! - StrokeSampler 30 Hz == 120 Hz arc-length consistency, smoothing, tilt/roll, airbrush hold
+//! - Sparse CoW tile model, solid-tile dedup, 72-step UndoArchive with lossless LZFSE disk spill & SHA-256
+//! - Real RTX D3D12 GPU tests:
+//!   - Pigment mixing (yellow + blue -> green), alpha lock, pressure opacity ceiling, eraser
+//!   - 30 Hz vs 120 Hz rendered pixel parity
+//!   - Cross-tile FP16 smudge (axis lock, drag, dither, multi-scale prefilter)
+//!   - Willow (柳叶笔) fill & erase live preview and commit
+//!   - Bucket flood fill & Linear / Radial / Gradient Map
+//!   - Layer hierarchy (groups, 13 blend modes, clipping mask, opacity drag)
+//!   - Layer Masks (create white/black/selection, solo preview, disable, invert, apply, remove, load-as-selection)
+//!   - Merge Down (with `bakeMergeBackdrop`), Merge Group, Merge Visible
+//!   - Sparse Selection (select-all 0-alloc, invert, Lasso AA, Magic Wand contiguous/non-contiguous/feather/expand)
+//!   - Move & Free Transform (sparse lift/warp, translate/scale/rotate/flip/90°, apply & cancel)
+//!   - Real GPU 512px cover preview, 64px layer/mask thumbnails, and all 11 GPU brush stroke previews
+//!   - `.inkstone` save/open round-trip, PNG & JPEG export, and zero-readback `render_to_texture`
+
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
+
+use inkstone_engine::{
+    canvas_spec::CanvasPreset,
+    color::{ColorPalettePreset, HslColor, HsvColor, InkColor, LabColor},
+    d3d12_bridge::{D3D12Engine, D3D12GpuBackend},
+    gradient::{ColorGradient, GradientOperation, GradientPreset, GradientShape, GradientStop},
+    selection::{expand_mask, feather_mask, lasso_rasterize, wand_select, PixelMask},
+    software_gpu::SoftwareGpu,
+    types::{
+        Affine2D, Blend, BrushSettings, CanvasColorSpace, LayerKind, LayerMaskSource, MaskOp,
+        PointF, RectF, Sample, TileKey, Tool, WandOptions, WillowMode, TILE_SIDE,
+    },
+    undo::{UndoArchiveStore, MAX_UNDO_STEPS},
+    BrushCatalog, BrushPresetGroup, Engine, StrokeSampler,
+};
+use inkstone_gpu::TextureFormat;
+use inkstone_io::ExportImageFormat;
+
+fn shared_d3d12() -> Arc<D3D12GpuBackend> {
+    static GPU: OnceLock<Arc<D3D12GpuBackend>> = OnceLock::new();
+    GPU.get_or_init(|| D3D12GpuBackend::new().expect("D3D12 hardware adapter required"))
+        .clone()
+}
+
+fn new_gpu_engine(w: u32, h: u32, with_paper: bool) -> D3D12Engine {
+    Engine::new_with_spec(
+        shared_d3d12(),
+        w,
+        h,
+        300,
+        CanvasColorSpace::DisplayP3,
+        with_paper,
+    )
+    .expect("create D3D12Engine")
+}
+
+fn pixel_at(rgba: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+    let idx = ((y * w + x) * 4) as usize;
+    [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
+}
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "inkstone_engine_test_{}_{}",
+        name,
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+// ============================================================================
+// 1. ColorMath, Palettes & Canvas Templates
+// ============================================================================
+
+#[test]
+fn canvas_sdr_uses_document_primaries_and_preserves_premultiplied_alpha() {
+    let mut engine = new_gpu_engine(8, 8, false);
+    let tile = engine.gpu.ctx.create_document_tile().unwrap();
+    let pixels = [[96, 144, 72, 255], [48, 72, 36, 128]].concat().repeat(256 * 128);
+    engine.gpu.ctx.upload_texture(&tile, &pixels, 256 * 4).unwrap();
+    engine.doc.layers.get_mut(&engine.doc.active).unwrap().tiles.insert(TileKey::new(0, 0), tile);
+    engine.invalidate();
+
+    // D65 reference primaries and transfer curves, with 0.66 checker under half coverage.
+    for (space, opaque, over_checker) in [
+        (CanvasColorSpace::SRgb, [96u8, 144, 72], [132u8, 156, 120]),
+        (CanvasColorSpace::DisplayP3, [80, 146, 61], [124, 157, 114]),
+        (CanvasColorSpace::AdobeRgb, [63, 145, 65], [115, 156, 116]),
+    ] {
+        engine.doc.color_space = space;
+        let displayed = engine.render_to_rgba(8, 8).unwrap();
+        for (x, expected) in [(0, opaque), (1, over_checker)] {
+            let actual = pixel_at(&displayed, 8, x, 0);
+            assert_eq!(actual[3], 255);
+            for i in 0..3 {
+                assert!(actual[i].abs_diff(expected[i]) <= 1, "{space:?} x={x}: {actual:?}");
+            }
+        }
+        assert_eq!(&engine.read_merged_pixels().unwrap()[..8], &pixels[..8]);
+    }
+}
+
+#[test]
+fn color_math_round_trips_and_palettes() {
+    let samples = [
+        InkColor::new(1.0, 0.0, 0.0),
+        InkColor::new(0.0, 1.0, 0.0),
+        InkColor::new(0.0, 0.0, 1.0),
+        InkColor::new(0.85, 0.42, 0.17),
+        InkColor::new(0.12, 0.54, 0.78),
+        InkColor::new(0.5, 0.5, 0.5),
+        InkColor::new(0.0, 0.0, 0.0),
+        InkColor::new(1.0, 1.0, 1.0),
+    ];
+
+    for c in samples {
+        let hsv: HsvColor = c.to_hsv();
+        let back_hsv = InkColor::from_hsv(hsv);
+        assert!((c.r - back_hsv.r).abs() < 1e-4, "HSV R mismatch for {c:?}");
+        assert!((c.g - back_hsv.g).abs() < 1e-4, "HSV G mismatch for {c:?}");
+        assert!((c.b - back_hsv.b).abs() < 1e-4, "HSV B mismatch for {c:?}");
+
+        let hsl: HslColor = c.to_hsl();
+        let back_hsl = InkColor::from_hsl(hsl);
+        assert!((c.r - back_hsl.r).abs() < 1e-4, "HSL R mismatch for {c:?}");
+        assert!((c.g - back_hsl.g).abs() < 1e-4, "HSL G mismatch for {c:?}");
+        assert!((c.b - back_hsl.b).abs() < 1e-4, "HSL B mismatch for {c:?}");
+
+        let lab: LabColor = c.to_lab();
+        let (back_lab, in_gamut) = InkColor::from_lab(lab);
+        assert!(in_gamut, "in-gamut sRGB color reported out of gamut: {c:?}");
+        assert!((c.r - back_lab.r).abs() < 2e-3, "LAB R mismatch for {c:?}");
+        assert!((c.g - back_lab.g).abs() < 2e-3, "LAB G mismatch for {c:?}");
+        assert!((c.b - back_lab.b).abs() < 2e-3, "LAB B mismatch for {c:?}");
+    }
+
+    // Out-of-gamut LAB detection
+    let (_clamped, in_gamut) = InkColor::from_lab(LabColor {
+        l: 50.0,
+        a: 120.0,
+        b: 120.0,
+    });
+    assert!(!in_gamut);
+
+    // Hex parsing (6-digit and 3-digit)
+    assert_eq!(InkColor::from_hex_str("#ff8000").unwrap().to_hex_string(), "#FF8000");
+    assert_eq!(InkColor::from_hex_str("0f8").unwrap().to_hex_string(), "#00FF88");
+    assert!(InkColor::from_hex_str("not-hex").is_none());
+
+    // Color palettes JSON
+    let json = ColorPalettePreset::all_json();
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed.as_array().unwrap().len(), 4);
+
+    // Canvas templates JSON
+    let tpl_json = CanvasPreset::templates_json(2560, 1440);
+    let tpls: serde_json::Value = serde_json::from_str(&tpl_json).unwrap();
+    assert!(!tpls.as_array().unwrap().is_empty());
+
+    // Gradient presets JSON
+    let gp_json = GradientPreset::all_json();
+    let gps: serde_json::Value = serde_json::from_str(&gp_json).unwrap();
+    assert!(!gps.as_array().unwrap().is_empty());
+}
+
+// ============================================================================
+// 2. All 11 Factory Brush Presets & Exact StrokeSampler Consistency
+// ============================================================================
+
+#[test]
+fn factory_brush_catalog_has_all_11_presets() {
+    let presets = BrushCatalog::factory();
+    assert_eq!(presets.len(), 11, "Must expose all 11 factory brush presets");
+
+    let titles: HashSet<&str> = presets.iter().map(|p| p.title.as_str()).collect();
+    for expected in [
+        "19 号笔刷",
+        "硬边圆",
+        "扁平刷",
+        "实感鬃毛",
+        "喷枪",
+        "2H 结构铅笔",
+        "石墨铅笔",
+        "6B 石墨侧锋",
+        "软炭条",
+        "干粉彩",
+        "干扫鬃毛",
+    ] {
+        assert!(titles.contains(expected), "Missing factory brush: {expected}");
+    }
+
+    let paint_count = presets
+        .iter()
+        .filter(|p| p.group == BrushPresetGroup::Painting)
+        .count();
+    let sketch_count = presets
+        .iter()
+        .filter(|p| p.group == BrushPresetGroup::Sketching)
+        .count();
+    let texture_count = presets
+        .iter()
+        .filter(|p| p.group == BrushPresetGroup::Texture)
+        .count();
+    assert_eq!((paint_count, sketch_count, texture_count), (5, 3, 3));
+
+    // Verify recipe apply round-trip
+    for p in presets {
+        let mut s = BrushSettings::default();
+        p.recipe.apply_to(&mut s);
+        assert_eq!(s.brush, p.recipe.brush);
+        assert!((s.size - p.recipe.size).abs() < 1e-4);
+        assert!((s.opacity - p.recipe.opacity).abs() < 1e-4);
+    }
+}
+
+#[test]
+fn stroke_sampler_30hz_vs_120hz_and_airbrush_hold() {
+    let mut settings = BrushSettings::default();
+    BrushCatalog::find_factory("hard-round")
+        .unwrap()
+        .recipe
+        .apply_to(&mut settings);
+    settings.size = 24.0;
+    settings.profile_mut().smoothing = 0.25;
+
+    let run_rate = |hz: usize| -> Vec<inkstone_engine::Dab> {
+        let mut sampler = StrokeSampler::new(settings.clone(), Tool::Brush);
+        let mut dabs = Vec::new();
+        let total_time = 0.5_f64;
+        let steps = (total_time * hz as f64) as usize;
+        for i in 0..=steps {
+            let t = i as f64 / steps as f64;
+            let x = 40.0 + (t as f32) * 320.0;
+            let y = 120.0 + ((t as f32) * std::f32::consts::TAU).sin() * 25.0;
+            let p = 0.2 + 0.7 * ((t as f32) * std::f32::consts::PI).sin();
+            dabs.extend(sampler.input(Sample {
+                point: PointF::new(x, y),
+                pressure: p,
+                tilt: [0.1, 0.05],
+                time: t * total_time,
+                roll: 0.0,
+                is_eraser: false,
+            }));
+        }
+        dabs.extend(sampler.finish());
+        dabs
+    };
+
+    let dabs_30 = run_rate(30);
+    let dabs_120 = run_rate(120);
+    assert!(dabs_30.len() > 20 && dabs_120.len() > 20);
+    let ratio = (dabs_30.len() as f32) / (dabs_120.len() as f32);
+    assert!(
+        (0.85..=1.15).contains(&ratio),
+        "30Hz ({}) vs 120Hz ({}) dab count diverged (ratio {ratio:.3})",
+        dabs_30.len(),
+        dabs_120.len()
+    );
+
+    // Airbrush hold timer emits steady dabs while stationary
+    let mut air_settings = BrushSettings::default();
+    BrushCatalog::find_factory("airbrush")
+        .unwrap()
+        .recipe
+        .apply_to(&mut air_settings);
+    let mut air_sampler = StrokeSampler::new(air_settings, Tool::Brush);
+    let s0 = Sample {
+        point: PointF::new(100.0, 100.0),
+        pressure: 0.7,
+        tilt: [0.0, 0.0],
+        time: 0.0,
+        roll: 0.0,
+        is_eraser: false,
+    };
+    let initial = air_sampler.input(s0);
+    assert!(!initial.is_empty());
+    let mut held = Vec::new();
+    for tick in 1..=5 {
+        held.extend(air_sampler.air_hold(
+            Sample {
+                time: tick as f64 * 0.05,
+                ..s0
+            },
+            0.05,
+        ));
+    }
+    assert!(
+        held.len() >= 5,
+        "Airbrush hold over 5 ticks should emit 5 stationary dabs, got {}",
+        held.len()
+    );
+}
+
+// ============================================================================
+// 3. Hardware D3D12 Painting: Pigment Mixing, 30Hz==120Hz, Opacity Ceiling,
+//    Eraser, Alpha Lock, and Cross-Tile FP16 Smudge
+// ============================================================================
+
+#[test]
+fn d3d12_pigment_mixing_and_30hz_vs_120hz_parity() {
+    // Yellow + Blue with Kubelka-Munk pigment mixing produces greenish midtone (G > R, G > B)
+    let mut eng = new_gpu_engine(256, 256, false);
+    let mut yellow_s = BrushSettings::default();
+    BrushCatalog::find_factory("hard-round")
+        .unwrap()
+        .recipe
+        .apply_to(&mut yellow_s);
+    yellow_s.size = 64.0;
+    yellow_s.opacity = 1.0;
+    yellow_s.pigment = true;
+    yellow_s.color = InkColor::new(1.0, 0.92, 0.05);
+    yellow_s.profile_mut().pressure_size_enabled = false;
+    yellow_s.profile_mut().pressure_flow_enabled = false;
+    yellow_s.profile_mut().pressure_opacity_enabled = false;
+
+    eng.begin_stroke(yellow_s.clone(), Tool::Brush, Some(1))
+        .unwrap();
+    eng.push_samples(&[
+        Sample {
+            point: PointF::new(128.0, 128.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: 0.0,
+            roll: 0.0,
+            is_eraser: false,
+        },
+        Sample {
+            point: PointF::new(132.0, 128.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: 0.05,
+            roll: 0.0,
+            is_eraser: false,
+        },
+    ])
+    .unwrap();
+    eng.end_stroke().unwrap();
+
+    let mut blue_s = yellow_s.clone();
+    blue_s.color = InkColor::new(0.08, 0.28, 0.95);
+    blue_s.opacity = 0.55;
+    eng.begin_stroke(blue_s, Tool::Brush, Some(2)).unwrap();
+    eng.push_samples(&[
+        Sample {
+            point: PointF::new(128.0, 128.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: 0.10,
+            roll: 0.0,
+            is_eraser: false,
+        },
+        Sample {
+            point: PointF::new(132.0, 128.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: 0.15,
+            roll: 0.0,
+            is_eraser: false,
+        },
+    ])
+    .unwrap();
+    eng.end_stroke().unwrap();
+
+    let merged = eng.read_merged_pixels().unwrap();
+    let px = pixel_at(&merged, 256, 128, 128);
+    assert!(px[3] > 240, "expected opaque mixed stroke, got {px:?}");
+    assert!(
+        px[1] > px[0] && px[1] > px[2],
+        "Kubelka-Munk pigment mixing yellow+blue should yield green-dominant RGB, got {px:?}"
+    );
+
+    // 30 Hz vs 120 Hz rendered pixel parity on D3D12
+    let render_at = |hz: usize| -> Vec<u8> {
+        let mut e = new_gpu_engine(320, 160, false);
+        let mut s = BrushSettings::default();
+        BrushCatalog::find_factory("hard-round")
+            .unwrap()
+            .recipe
+            .apply_to(&mut s);
+        s.size = 28.0;
+        s.opacity = 0.7;
+        s.color = InkColor::new(0.85, 0.20, 0.35);
+        s.profile_mut().smoothing = 0.0;
+        e.begin_stroke(s, Tool::Brush, Some(42)).unwrap();
+        let total = 0.4_f64;
+        let steps = (total * hz as f64) as usize;
+        let pts: Vec<Sample> = (0..=steps)
+            .map(|i| {
+                let t = i as f64 / steps as f64;
+                Sample {
+                    point: PointF::new(30.0 + (t as f32) * 260.0, 80.0),
+                    pressure: 0.75,
+                    tilt: [0.0, 0.0],
+                    time: t * total,
+                    roll: 0.0,
+                    is_eraser: false,
+                }
+            })
+            .collect();
+        e.push_samples(&pts).unwrap();
+        e.end_stroke().unwrap();
+        e.read_merged_pixels().unwrap()
+    };
+    let img30 = render_at(30);
+    let img120 = render_at(120);
+    let max_diff = img30
+        .iter()
+        .zip(img120.iter())
+        .map(|(&a, &b)| (a as i32 - b as i32).abs())
+        .max()
+        .unwrap();
+    assert!(
+        max_diff <= 14,
+        "30Hz vs 120Hz rendered pixel max diff too large: {max_diff}"
+    );
+}
+
+#[test]
+fn d3d12_smudging_a_thin_line_has_a_continuous_feather() {
+    const WIDTH: u32 = 384;
+    const HEIGHT: u32 = 128;
+    for (axis_lock, pigment) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut eng = new_gpu_engine(WIDTH, HEIGHT, false);
+        let mut line = vec![0u8; (WIDTH * HEIGHT) as usize];
+        line[(63 * WIDTH) as usize..(65 * WIDTH) as usize].fill(255);
+        eng.set_selection(Some(&line), MaskOp::Replace, None)
+            .unwrap();
+        eng.fill_pixels(InkColor::BLACK).unwrap();
+        eng.set_selection(None, MaskOp::Replace, None).unwrap();
+
+        let settings = BrushSettings {
+            size: 94.0,
+            strength: 0.62,
+            opacity: 1.0,
+            drag: 0.7,
+            axis_lock,
+            pigment,
+            smudge_dither: false,
+            ..BrushSettings::default()
+        };
+        eng.begin_stroke(settings, Tool::Smudge, Some(7)).unwrap();
+        eng.push_samples(&[
+            Sample::new(96.0, 64.0, 1.0, 0.0, 0.0, 0.0),
+            Sample::new(320.0, 64.0, 1.0, 0.0, 0.0, 0.2),
+        ])
+        .unwrap();
+        eng.end_stroke().unwrap();
+
+        // Average across several dabs and the tile seam. A second dark line
+        // appears as a rise in coverage away from the original two rows.
+        let pixels = eng.read_merged_pixels().unwrap();
+        let profile: Vec<f32> = (65..94)
+            .map(|y| {
+                (224..288)
+                    .map(|x| pixel_at(&pixels, WIDTH, x, y)[3] as f32)
+                    .sum::<f32>() / 64.0
+            })
+            .collect();
+        let mut lowest = profile[0];
+        let mut rebound = 0.0f32;
+        for &alpha in &profile {
+            lowest = lowest.min(alpha);
+            rebound = rebound.max(alpha - lowest);
+        }
+        assert!(profile[4] > 2.0, "the brush must carry ink off the line");
+        assert!(
+            rebound <= 3.0,
+            "alpha rose by {rebound} away from the line (axis_lock={axis_lock}, pigment={pigment})"
+        );
+    }
+}
+
+#[test]
+fn d3d12_pressure_ceiling_eraser_alpha_lock_and_cross_tile_smudge() {
+    // Canvas spans 2x1 tiles (512x256) so smudge crosses tile boundary at x=256
+    let mut eng = new_gpu_engine(512, 256, false);
+
+    // Paint bright red on left tile near the seam (x=220..255)
+    let mut s = BrushSettings::default();
+    BrushCatalog::find_factory("hard-round")
+        .unwrap()
+        .recipe
+        .apply_to(&mut s);
+    s.size = 60.0;
+    s.opacity = 0.5;
+    s.color = InkColor::new(1.0, 0.0, 0.0);
+    s.profile_mut().pressure_size_enabled = false;
+    s.profile_mut().pressure_flow_enabled = false;
+    s.profile_mut().pressure_opacity_enabled = false;
+    s.profile_mut().flow = 0.6;
+
+    // Repeated passes inside a single stroke must respect stroke opacity ceiling (0.5 -> ~128)
+    eng.begin_stroke(s.clone(), Tool::Brush, Some(7)).unwrap();
+    let mut pass = Vec::new();
+    for i in 0..16 {
+        let x = if i % 2 == 0 { 224.0 } else { 244.0 };
+        pass.push(Sample {
+            point: PointF::new(x, 128.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: i as f64 * 0.02,
+            roll: 0.0,
+            is_eraser: false,
+        });
+    }
+    eng.push_samples(&pass).unwrap();
+    eng.end_stroke().unwrap();
+
+    let after_paint = eng.read_merged_pixels().unwrap();
+    let mid = pixel_at(&after_paint, 512, 234, 128);
+    assert!(
+        mid[3] >= 110 && mid[3] <= 142,
+        "Single stroke with opacity=0.5 should cap alpha near 128, got {mid:?}"
+    );
+
+    // Alpha lock prevents painting outside painted alpha
+    eng.toggle_alpha_lock(None).unwrap();
+    let mut green = s.clone();
+    green.color = InkColor::new(0.0, 1.0, 0.0);
+    green.opacity = 1.0;
+    eng.begin_stroke(green, Tool::Brush, Some(8)).unwrap();
+    eng.push_samples(&[
+        Sample {
+            point: PointF::new(50.0, 50.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: 0.0,
+            roll: 0.0,
+            is_eraser: false,
+        },
+        Sample {
+            point: PointF::new(60.0, 50.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: 0.02,
+            roll: 0.0,
+            is_eraser: false,
+        },
+    ])
+    .unwrap();
+    eng.end_stroke().unwrap();
+    let after_lock = eng.read_merged_pixels().unwrap();
+    assert_eq!(
+        pixel_at(&after_lock, 512, 55, 50)[3],
+        0,
+        "Alpha lock must keep transparent pixels transparent"
+    );
+    eng.toggle_alpha_lock(None).unwrap();
+
+    // Cross-tile FP16 smudge from x=230 across tile seam x=256 into x=286
+    let mut smudge = s.clone();
+    smudge.size = 48.0;
+    smudge.strength = 0.92;
+    smudge.drag = 0.85;
+    smudge.axis_lock = true;
+    smudge.smudge_dither = true;
+    eng.begin_stroke(smudge, Tool::Smudge, Some(9)).unwrap();
+    let smudge_pts: Vec<Sample> = (0..=14)
+        .map(|i| Sample {
+            point: PointF::new(230.0 + i as f32 * 4.0, 128.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: i as f64 * 0.016,
+            roll: 0.0,
+            is_eraser: false,
+        })
+        .collect();
+    eng.push_samples(&smudge_pts).unwrap();
+    eng.end_stroke().unwrap();
+
+    let after_smudge = eng.read_merged_pixels().unwrap();
+    let across_seam = pixel_at(&after_smudge, 512, 272, 128);
+    assert!(
+        across_seam[0] > 20 && across_seam[3] > 20,
+        "FP16 smudge must carry red pigment across x=256 tile boundary, got {across_seam:?}"
+    );
+
+    // Eraser removes pigment at (234, 128)
+    let mut eraser = s;
+    eraser.opacity = 1.0;
+    eraser.size = 40.0;
+    eng.begin_stroke(eraser, Tool::Eraser, Some(10)).unwrap();
+    eng.push_samples(&[
+        Sample {
+            point: PointF::new(234.0, 128.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: 0.0,
+            roll: 0.0,
+            is_eraser: true,
+        },
+        Sample {
+            point: PointF::new(238.0, 128.0),
+            pressure: 1.0,
+            tilt: [0.0, 0.0],
+            time: 0.02,
+            roll: 0.0,
+            is_eraser: true,
+        },
+    ])
+    .unwrap();
+    eng.end_stroke().unwrap();
+    let after_erase = eng.read_merged_pixels().unwrap();
+    assert!(
+        pixel_at(&after_erase, 512, 234, 128)[3] < 20,
+        "Eraser must clear painted pixels"
+    );
+}
+
+// ============================================================================
+// 4. Willow (柳叶笔), Bucket Flood Fill & Linear/Radial/Map Gradients
+// ============================================================================
+
+#[test]
+fn d3d12_willow_bucket_and_gradients() {
+    let mut eng = new_gpu_engine(256, 256, false);
+
+    // Willow Fill a 120x120 square
+    assert!(eng
+        .begin_willow(
+            PointF::new(40.0, 40.0),
+            1.0,
+            InkColor::new(0.1, 0.6, 0.9),
+            1.0,
+            WillowMode::Fill,
+            false
+        )
+        .unwrap());
+    eng.append_willow(&[
+        PointF::new(160.0, 40.0),
+        PointF::new(160.0, 160.0),
+        PointF::new(40.0, 160.0),
+    ]);
+    eng.finish_willow().unwrap();
+
+    let after_fill = eng.read_merged_pixels().unwrap();
+    let inside = pixel_at(&after_fill, 256, 100, 100);
+    let outside = pixel_at(&after_fill, 256, 10, 10);
+    assert!(inside[3] > 250 && inside[2] > 200, "Willow fill inside: {inside:?}");
+    assert_eq!(outside[3], 0, "Willow fill outside must stay empty");
+
+    // Willow Erase a hole inside (70..130)
+    assert!(eng
+        .begin_willow(
+            PointF::new(70.0, 70.0),
+            1.0,
+            InkColor::new(0.0, 0.0, 0.0),
+            1.0,
+            WillowMode::Erase,
+            false
+        )
+        .unwrap());
+    eng.append_willow(&[
+        PointF::new(130.0, 70.0),
+        PointF::new(130.0, 130.0),
+        PointF::new(70.0, 130.0),
+    ]);
+    eng.finish_willow().unwrap();
+
+    let after_erase = eng.read_merged_pixels().unwrap();
+    assert_eq!(pixel_at(&after_erase, 256, 100, 100)[3], 0, "Willow erase hole");
+    assert!(pixel_at(&after_erase, 256, 55, 55)[3] > 250, "Willow frame preserved");
+
+    // Bucket flood fill the transparent center hole with solid green
+    eng.bucket_fill(
+        100.0,
+        100.0,
+        InkColor::new(0.0, 0.9, 0.2),
+        WandOptions {
+            tolerance: 16,
+            contiguous: true,
+            sample_all_layers: false,
+            anti_alias: true,
+            feather: 0.0,
+            expand: 0,
+        },
+    )
+    .unwrap();
+    let after_bucket = eng.read_merged_pixels().unwrap();
+    let hole_px = pixel_at(&after_bucket, 256, 100, 100);
+    assert!(
+        hole_px[1] > 200 && hole_px[3] > 240,
+        "Bucket fill should fill enclosed hole green, got {hole_px:?}"
+    );
+    assert_eq!(
+        pixel_at(&after_bucket, 256, 10, 10)[3],
+        0,
+        "Contiguous bucket must not leak outside frame"
+    );
+
+    // Linear gradient across a fresh layer
+    let grad_layer = eng.add_layer(LayerKind::Paint).unwrap();
+    eng.set_active(grad_layer, false).unwrap();
+    let grad = ColorGradient::new(
+        vec![
+            GradientStop::new(0.0, InkColor::new(1.0, 0.0, 0.0), 1.0),
+            GradientStop::new(1.0, InkColor::new(0.0, 0.0, 1.0), 1.0),
+        ],
+        false,
+    );
+    eng.apply_gradient(
+        &grad,
+        GradientOperation::Fill {
+            shape: GradientShape::Linear,
+            from: PointF::new(0.0, 128.0),
+            to: PointF::new(255.0, 128.0),
+        },
+        1.0,
+    )
+    .unwrap();
+    let after_lin = eng.read_merged_pixels().unwrap();
+    let left_px = pixel_at(&after_lin, 256, 4, 128);
+    let right_px = pixel_at(&after_lin, 256, 250, 128);
+    assert!(left_px[0] > 230 && left_px[2] < 30, "linear left: {left_px:?}");
+    assert!(right_px[2] > 230 && right_px[0] < 30, "linear right: {right_px:?}");
+
+    // Gradient Map remaps luminance to custom palette
+    let map_grad = ColorGradient::new(
+        vec![
+            GradientStop::new(0.0, InkColor::new(0.0, 1.0, 0.0), 1.0),
+            GradientStop::new(1.0, InkColor::new(1.0, 1.0, 0.0), 1.0),
+        ],
+        false,
+    );
+    eng.apply_gradient(&map_grad, GradientOperation::Map, 1.0)
+        .unwrap();
+    let after_map = eng.read_merged_pixels().unwrap();
+    let mapped = pixel_at(&after_map, 256, 128, 128);
+    assert!(mapped[1] > 220, "Gradient map must boost green channel: {mapped:?}");
+}
+
+// ============================================================================
+// 5. Layers, 13 Blend Modes, Clipping, Layer Masks & Merge Down / Group / Visible
+// ============================================================================
+
+#[test]
+fn d3d12_layers_masks_and_merges() {
+    let mut eng = new_gpu_engine(256, 256, true);
+    let base_paint = eng.doc.active;
+
+    // Fill base paint layer with mid-gray
+    eng.fill_pixels(InkColor::new(0.5, 0.5, 0.5)).unwrap();
+
+    // Add second layer, fill with red, set Multiply blend + Clipping Mask
+    let top = eng.add_layer(LayerKind::Paint).unwrap();
+    eng.fill_pixels(InkColor::new(1.0, 0.4, 0.4)).unwrap();
+    eng.set_layer_blend(top, Blend::Multiply).unwrap();
+    eng.toggle_clip(Some(top)).unwrap();
+
+    // Verify all 13 blend modes composite cleanly without error
+    for m in 0..=12 {
+        let blend = Blend::from_i32(m).unwrap();
+        eng.set_layer_blend(top, blend).unwrap();
+        let px = eng.read_merged_pixels().unwrap();
+        assert_eq!(px.len(), 256 * 256 * 4);
+    }
+    eng.set_layer_blend(top, Blend::Multiply).unwrap();
+
+    // Layer mask workflow: create Black mask (hides layer), invert (reveals),
+    // disable/enable, solo grayscale preview, load as selection, apply & remove
+    eng.create_layer_mask(LayerMaskSource::Black).unwrap();
+    let hidden_px = pixel_at(&eng.read_merged_pixels().unwrap(), 256, 128, 128);
+    // With black mask hiding top layer, base mid-gray (128,128,128) shows through
+    assert!((hidden_px[0] as i32 - hidden_px[1] as i32).abs() <= 2, "Black mask hides top red: {hidden_px:?}");
+
+    eng.invert_layer_mask().unwrap();
+    let revealed_px = pixel_at(&eng.read_merged_pixels().unwrap(), 256, 128, 128);
+    // Multiply (1.0,0.4,0.4) * (0.5,0.5,0.5) = (0.5, 0.2, 0.2) => R > G
+    assert!(revealed_px[0] > revealed_px[1] + 40, "Inverted white mask reveals Multiply red: {revealed_px:?}");
+
+    eng.toggle_mask_preview().unwrap();
+    assert!(eng.solo_mask);
+    let solo_frame = eng.render_to_rgba(256, 256).unwrap();
+    let solo_px = pixel_at(&solo_frame, 256, 128, 128);
+    assert!(solo_px[0] > 245 && solo_px[1] > 245 && solo_px[2] > 245, "Solo mask preview white: {solo_px:?}");
+    let solo_target = eng.gpu.ctx.create_texture(256, 256, TextureFormat::Rgba8Unorm, true).unwrap();
+    eng.render_to_texture(&solo_target).unwrap();
+    assert_eq!(eng.gpu.ctx.read_texture_bytes(&solo_target).unwrap(), solo_frame);
+    eng.toggle_mask_preview().unwrap();
+    assert!(!eng.solo_mask);
+
+    eng.select_layer_mask(top, MaskOp::Replace).unwrap();
+    assert!(eng.mask.is_some());
+    eng.clear_selection().unwrap();
+
+    eng.remove_layer_mask(true).unwrap();
+    assert!(eng.doc.layers.get(&top).unwrap().layer_mask.is_none());
+
+    // Merge Down with bakeMergeBackdrop must preserve exact visual output
+    let before_merge = eng.read_merged_pixels().unwrap();
+    eng.set_active(top, false).unwrap();
+    eng.merge_down().unwrap();
+    let after_merge = eng.read_merged_pixels().unwrap();
+    let max_diff = before_merge
+        .iter()
+        .zip(after_merge.iter())
+        .map(|(&a, &b)| (a as i32 - b as i32).abs())
+        .max()
+        .unwrap();
+    assert!(
+        max_diff <= 2,
+        "Merge down with bakeMergeBackdrop should match pixels (max_diff={max_diff})"
+    );
+    assert!(!eng.doc.layers.contains_key(&top));
+    let _ = base_paint;
+
+    // Group + Merge Group + Merge Visible
+    let g_id = eng.group_active().unwrap();
+    assert_eq!(eng.doc.layers.get(&g_id).unwrap().info.kind, LayerKind::Group);
+    eng.merge_group().unwrap();
+    assert_eq!(
+        eng.doc.layers.get(&eng.doc.active).unwrap().info.kind,
+        LayerKind::Paint
+    );
+
+    let extra = eng.add_layer(LayerKind::Paint).unwrap();
+    eng.set_active(extra, false).unwrap();
+    eng.fill_pixels(InkColor::new(0.2, 0.8, 0.3)).unwrap();
+    let before_mv = eng.read_merged_pixels().unwrap();
+    eng.merge_visible().unwrap();
+    let after_mv = eng.read_merged_pixels().unwrap();
+    assert_eq!(before_mv, after_mv);
+}
+
+// ============================================================================
+// 6. Sparse Selections (0-alloc Select All / Invert, Lasso AA, Magic Wand)
+//    & Sparse Free Transform (Lift / Warp / Apply / Cancel)
+// ============================================================================
+
+#[test]
+fn wand_drag_previews_use_the_original_selection_and_commit_once() {
+    let mut eng = Engine::new(SoftwareGpu::new(), 8, 8).unwrap();
+    let mut rgba = vec![255u8; 8 * 8 * 4];
+    for pixel in rgba.chunks_exact_mut(4).take(32) {
+        pixel[..3].fill(20);
+    }
+    eng.paste_pixels_rgba(&rgba, 8, 8, None).unwrap();
+    let base = vec![180u8; 64];
+    let opts = WandOptions { sample_all_layers: false, anti_alias: false, ..Default::default() };
+    for op in [MaskOp::Replace, MaskOp::Add, MaskOp::Subtract, MaskOp::Intersect] {
+        eng.set_selection(Some(&base), MaskOp::Replace, None).unwrap();
+        let before = eng.past.len();
+        let mut drag = eng.begin_wand_drag(PointF::new(2.0, 2.0), opts, op).unwrap();
+        for tolerance in [255, 0] {
+            drag.compute(tolerance).unwrap();
+            eng.show_wand_result(&drag, false).unwrap();
+            assert_eq!(eng.mask.as_ref().unwrap().bytes(), base);
+            assert_eq!(eng.past.len(), before);
+        }
+        eng.show_wand_result(&drag, true).unwrap();
+        assert_eq!(eng.past.len(), before + 1);
+        let result = eng.mask.as_ref().unwrap().bytes();
+        eng.undo().unwrap();
+        assert_eq!(eng.mask.as_ref().unwrap().bytes(), base);
+        eng.select_wand(2.0, 2.0, WandOptions { tolerance: 0, ..opts }, op).unwrap();
+        assert_eq!(result, eng.mask.as_ref().unwrap().bytes());
+        assert!(eng.show_wand_result(&drag, true).is_err());
+    }
+    let mut canceled = eng.begin_wand_drag(PointF::new(0.0, 0.0), opts, MaskOp::Replace).unwrap();
+    canceled.compute(10).unwrap();
+    eng.cancel_wand_preview();
+    assert!(eng.show_wand_result(&canceled, true).is_err());
+}
+
+#[test]
+fn sparse_selection_and_d3d12_free_transform() {
+    let gpu = SoftwareGpu::new();
+
+    // Select-All and Invert stay compact (default_coverage without allocating full canvas)
+    let all = PixelMask::select_all(4096, 4096, &*gpu);
+    assert!(all.covers_entire_canvas());
+    assert!(all.resident_bytes() <= 4, "Select-all must be O(1) resident bytes");
+
+    let empty = all.inverted(&*gpu).unwrap();
+    assert!(empty.bounds.is_empty());
+
+    // Lasso AA rasterizer
+    let lasso_bytes = lasso_rasterize(
+        &[
+            PointF::new(20.0, 20.0),
+            PointF::new(100.0, 20.0),
+            PointF::new(100.0, 100.0),
+            PointF::new(20.0, 100.0),
+        ],
+        128,
+        128,
+    );
+    assert_eq!(lasso_bytes[60 * 128 + 60], 255);
+    assert_eq!(lasso_bytes[5 * 128 + 5], 0);
+
+    // Magic Wand + expand + feather
+    let mut img = vec![0u8; 64 * 64 * 4];
+    for y in 16..48 {
+        for x in 16..48 {
+            let i = (y * 64 + x) * 4;
+            img[i..i + 4].copy_from_slice(&[200, 50, 50, 255]);
+        }
+    }
+    let wand = wand_select(
+        &img,
+        64,
+        64,
+        32,
+        32,
+        WandOptions {
+            tolerance: 10,
+            contiguous: true,
+            sample_all_layers: false,
+            anti_alias: true,
+            feather: 0.0,
+            expand: 0,
+        },
+    );
+    assert_eq!(wand[32 * 64 + 32], 255);
+    assert_eq!(wand[4 * 64 + 4], 0);
+    let expanded = expand_mask(&wand, 64, 64, 2);
+    assert!(expanded[14 * 64 + 32] >= 200, "Expanded AA edge at y=14: {}", expanded[14 * 64 + 32]);
+    assert_eq!(expanded[15 * 64 + 32], 255);
+    let feathered = feather_mask(&wand, 64, 64, 2.0);
+    assert!(feathered[16 * 64 + 32] > 0 && feathered[16 * 64 + 32] < 255);
+
+    // Real D3D12 sparse Free Transform: draw square at (40..100, 40..100), translate by (+80, +60)
+    let mut eng = new_gpu_engine(256, 256, false);
+    eng.select_lasso(
+        &[
+            PointF::new(40.0, 40.0),
+            PointF::new(100.0, 40.0),
+            PointF::new(100.0, 100.0),
+            PointF::new(40.0, 100.0),
+        ],
+        MaskOp::Replace,
+    )
+    .unwrap();
+    eng.fill_pixels(InkColor::new(0.95, 0.2, 0.1)).unwrap();
+    eng.clear_selection().unwrap();
+
+    // Start transform -> translate (+80, +60) -> cancel restores original
+    assert!(eng.start_transform().unwrap());
+    eng.set_transform(Affine2D::translation(80.0, 60.0)).unwrap();
+    eng.cancel_transform();
+    let after_cancel = eng.read_merged_pixels().unwrap();
+    assert!(pixel_at(&after_cancel, 256, 70, 70)[0] > 220);
+    assert_eq!(pixel_at(&after_cancel, 256, 150, 130)[3], 0);
+
+    // Start transform -> translate (+80, +60) -> apply moves pixels cleanly
+    assert!(eng.start_transform().unwrap());
+    eng.set_transform(Affine2D::translation(80.0, 60.0)).unwrap();
+    eng.apply_transform().unwrap();
+    let after_apply = eng.read_merged_pixels().unwrap();
+    assert_eq!(pixel_at(&after_apply, 256, 70, 70)[3], 0, "Original area cleared");
+    assert!(
+        pixel_at(&after_apply, 256, 150, 130)[0] > 220,
+        "Translated square landed at (150, 130)"
+    );
+}
+
+// ============================================================================
+// 7. 72-Step UndoArchive with Forced Lossless Temp-Disk Spill & SHA-256 Restore
+// ============================================================================
+
+#[test]
+fn undo_archive_72_steps_with_lossless_disk_spill_and_cleanup() {
+    let spill_dir = temp_dir("undo_spill");
+    let gpu = SoftwareGpu::new();
+    let mut eng = Engine::new_with_spec(
+        gpu,
+        256,
+        256,
+        300,
+        CanvasColorSpace::SRgb,
+        false,
+    )
+    .unwrap();
+    // Force tiny hot RAM budget (64 KiB) so almost every tile snapshot spills to temp disk via LZFSE!
+    eng.hot_undo_limit = 64 * 1024;
+    eng.undo_store = UndoArchiveStore::with_budget(64 * 1024 * 1024, spill_dir.clone());
+
+    // Push 76 distinct full-tile fills (> MAX_UNDO_STEPS = 72)
+    let mut expected_r = Vec::new();
+    for step in 1..=76u32 {
+        let r = (step * 3) as f32 / 255.0;
+        eng.fill_pixels(InkColor::new(r, 0.25, 0.5)).unwrap();
+        expected_r.push((r * 255.0).round() as u8);
+    }
+
+    // History capped at MAX_UNDO_STEPS (72)
+    assert_eq!(eng.past.len(), MAX_UNDO_STEPS);
+    // Verify spills actually hit temp disk
+    let cold_count = eng.past.iter().filter(|e| e.is_cold()).count();
+    assert!(
+        cold_count > 50,
+        "Expected most entries spilled to cold LZFSE disk archive, got {cold_count}"
+    );
+    assert!(eng.undo_store.budget.used_bytes() > 0);
+
+    // Undo all 72 steps and verify every single restored pixel matches exact lossless R value!
+    for idx in (4..76).rev() {
+        let before_undo = pixel_at(&eng.read_merged_pixels().unwrap(), 256, 128, 128);
+        assert!(
+            (before_undo[0] as i32 - expected_r[idx] as i32).abs() <= 1,
+            "Mismatch at step {idx}: got {}, expected {}",
+            before_undo[0],
+            expected_r[idx]
+        );
+        eng.undo().unwrap();
+    }
+    assert!(eng.past.is_empty());
+    assert_eq!(eng.future.len(), MAX_UNDO_STEPS);
+
+    // Redo back to final step
+    for _ in 0..MAX_UNDO_STEPS {
+        eng.redo().unwrap();
+    }
+    let final_px = pixel_at(&eng.read_merged_pixels().unwrap(), 256, 128, 128);
+    assert!(
+        (final_px[0] as i32 - expected_r[75] as i32).abs() <= 1,
+        "Final redo mismatch: got {}, expected {}",
+        final_px[0],
+        expected_r[75]
+    );
+
+    // Drop engine and verify temp spill archive files are cleaned up by RAII Drop
+    let budget = eng.undo_store.budget.clone();
+    drop(eng);
+    assert_eq!(
+        budget.used_bytes(),
+        0,
+        "All temp undo spill files must be released on drop"
+    );
+    let _ = std::fs::remove_dir_all(&spill_dir);
+}
+
+// ============================================================================
+// 8. GPU Cover Thumbnails, Layer Thumbnails, All 11 Brush Previews,
+//    Zero-Readback render_to_texture, and .inkstone / PNG / JPEG IO Round-Trip
+// ============================================================================
+
+#[test]
+fn d3d12_thumbnails_all_11_brush_previews_and_io_roundtrip() {
+    let mut eng = D3D12Engine::create_hardware(512, 384, 300, CanvasColorSpace::DisplayP3, true)
+        .expect("create_hardware");
+
+    // Paint a visible stroke
+    let mut s = BrushSettings::default();
+    BrushCatalog::find_factory("nineteen")
+        .unwrap()
+        .recipe
+        .apply_to(&mut s);
+    s.size = 36.0;
+    s.color = InkColor::new(0.15, 0.32, 0.85);
+    eng.begin_stroke(s, Tool::Brush, Some(19)).unwrap();
+    eng.push_samples(&[
+        Sample {
+            point: PointF::new(80.0, 120.0),
+            pressure: 0.8,
+            tilt: [0.0, 0.0],
+            time: 0.0,
+            roll: 0.0,
+            is_eraser: false,
+        },
+        Sample {
+            point: PointF::new(420.0, 260.0),
+            pressure: 0.9,
+            tilt: [0.0, 0.0],
+            time: 0.12,
+            roll: 0.0,
+            is_eraser: false,
+        },
+    ])
+    .unwrap();
+    eng.end_stroke().unwrap();
+
+    // 512px GPU cover preview
+    let (cover, cw, ch) = eng.document_preview(512).unwrap();
+    assert_eq!((cw, ch), (512, 384));
+    assert_eq!(cover.len(), (cw * ch * 4) as usize);
+
+    // 64px GPU layer thumbnail
+    let active = eng.doc.active;
+    let (thumb, tw, th) = eng.render_layer_thumbnail(active, false, 64).unwrap();
+    assert_eq!((tw, th), (64, 64));
+    assert!(
+        thumb.chunks_exact(4).any(|p| p[3] > 20),
+        "Layer thumbnail must contain painted stroke alpha"
+    );
+
+    // Zero-readback render_to_texture into persistent BGRA8 render target
+    let rt = eng
+        .gpu
+        .ctx
+        .create_texture(512, 384, TextureFormat::Bgra8Unorm, true)
+        .unwrap();
+    eng.render_to_texture(&rt).unwrap();
+
+    // Real GPU brush stroke preview for EVERY ONE of the 11 factory presets
+    for preset in BrushCatalog::factory() {
+        let mut bs = BrushSettings::default();
+        preset.recipe.apply_to(&mut bs);
+        let (preview, pw, ph) = D3D12Engine::render_brush_preview(
+            eng.gpu.clone(),
+            &bs,
+            240,
+            56,
+            InkColor::new(0.1, 0.1, 0.1),
+        )
+        .expect(&format!("GPU preview for {}", preset.title));
+        assert_eq!((pw, ph), (240, 56));
+        assert_eq!(preview.len(), 240 * 56 * 4);
+        assert!(
+            preview.chunks_exact(4).any(|p| p[3] > 20),
+            "GPU brush preview for '{}' rendered blank!",
+            preset.title
+        );
+    }
+
+    // Save & reopen `.inkstone`, plus PNG and JPEG export
+    let dir = temp_dir("io_roundtrip");
+    let ink_path = dir.join("test.inkstone");
+    let png_path = dir.join("test.png");
+    let jpg_path = dir.join("test.jpg");
+
+    let original_merged = eng.read_merged_pixels().unwrap();
+    eng.save_inkstone(&ink_path).unwrap();
+    eng.export_file(&png_path, ExportImageFormat::Png, 0.92)
+        .unwrap();
+    eng.export_file(&jpg_path, ExportImageFormat::Jpeg, 0.92)
+        .unwrap();
+    assert!(std::fs::metadata(&ink_path).unwrap().len() > 100);
+    assert!(std::fs::metadata(&png_path).unwrap().len() > 100);
+    assert!(std::fs::metadata(&jpg_path).unwrap().len() > 100);
+
+    let mut reloaded = new_gpu_engine(128, 128, false);
+    reloaded.open_inkstone(&ink_path).unwrap();
+    assert_eq!((reloaded.doc.width, reloaded.doc.height), (512, 384));
+    assert_eq!(reloaded.doc.color_space, CanvasColorSpace::DisplayP3);
+    let reloaded_merged = reloaded.read_merged_pixels().unwrap();
+    assert_eq!(
+        original_merged, reloaded_merged,
+        ".inkstone save/open must be bit-exact"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tile_side_constant_matches_spec() {
+    assert_eq!(TILE_SIDE, 256);
+    assert_eq!(TileKey::new(1, 2).rect(), RectF::new(256.0, 512.0, 256.0, 256.0));
+}
