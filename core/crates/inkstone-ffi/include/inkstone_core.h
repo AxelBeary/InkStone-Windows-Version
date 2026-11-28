@@ -447,6 +447,8 @@ INKSTONE_API InkStatus inkstone_doc_restore_recovery(InkEngine* engine, const ch
 
 /** Enables or disables background archiving of older undo entries. */
 INKSTONE_API InkStatus inkstone_engine_background_undo(InkEngine* engine, InkBool enabled);
+/** Collects completed work only while background archiving is enabled. */
+INKSTONE_API InkStatus inkstone_engine_poll_background_undo(InkEngine* engine);
 
 /** Trims render caches / spills cold undo entries under memory pressure. */
 INKSTONE_API InkStatus inkstone_engine_trim_memory(InkEngine* engine, InkBool under_pressure);

@@ -10,6 +10,7 @@ using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
 using InkStone.App.Models;
+using InkStone.App.Controls.Input;
 using InkStone.App.Native;
 
 namespace InkStone.App.Controls;
@@ -170,7 +171,7 @@ public sealed partial class CanvasControl : UserControl
     {
         if (_isWindowActive && !active) InvalidatePenEvents();
         _isWindowActive = active;
-        _nativePen?.UpdateBounds();
+        UpdatePenBounds();
         if (!active)
         {
             _touchpadRotation?.Reset();
@@ -232,8 +233,7 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnDeviceLost()
     {
-        StopIndependentPenInput();
-        _nativePen?.Hide();
+        SuspendPenInput();
         _isPanelAttached = false;
         StopFrameCallbacks();
         CancelActiveGesture();
@@ -275,7 +275,7 @@ public sealed partial class CanvasControl : UserControl
         nint window = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
         var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(SurfacePanel);
         _compositionTouchpad ??= new CompositionTouchpad(visual, ApplyTouchpadNavigation);
-        _touchpadRotation ??= new TouchpadRotation(window, IsOverCanvas, RotateBy, target => _nativePen?.OwnsWindow(target) == true);
+        _touchpadRotation ??= new TouchpadRotation(window, IsOverCanvas, RotateBy, IsPenInputWindow);
     }
 
     private void ApplyTouchpadNavigation(Point before, Point after, double scale, double rotation)
@@ -299,8 +299,7 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        StopIndependentPenInput();
-        _nativePen?.Hide();
+        SuspendPenInput();
         ClearPointerHover();
         CancelActiveGesture();
         _touchpadRotation?.Dispose();
@@ -340,7 +339,7 @@ public sealed partial class CanvasControl : UserControl
             if (st == InkStatus.Ok)
             {
                 _isPanelAttached = true;
-                _nativePen?.UpdateBounds();
+                UpdatePenBounds();
                 QueueViewportUpdate();
             }
         }
@@ -379,7 +378,7 @@ public sealed partial class CanvasControl : UserControl
             var session = viewModel.Session;
             if (session.IsPresentDirty() && session.RenderIfDirty(out bool presented) == InkStatus.Ok)
             {
-                if (presented && _nativePen == null && !_penStartRequested) StartIndependentPenInput();
+                if (presented) OnPenFramePresented();
                 if (session.IsPresentDirty()) return; // DXGI is busy; retry on the next composition tick.
             }
             if (_viewportUpdatePending) return;
@@ -681,9 +680,6 @@ public sealed partial class CanvasControl : UserControl
         if (alt) return InkMaskOp.Subtract;
         return InkMaskOp.Replace;
     }
-
-    private bool UseRoutedPointer(PointerRoutedEventArgs e) =>
-        _nativePen == null || e.Pointer.PointerDeviceType != PointerDeviceType.Pen;
 
     private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e)
     {
@@ -1632,7 +1628,7 @@ public sealed partial class CanvasControl : UserControl
     {
         if (_isPenCursorSuppressed == suppressed) return;
         ProtectedCursor = suppressed ? TransparentPenCursor.Value : null;
-        _penInput?.SetCursorSuppressed(suppressed);
+        UpdatePenSourceCursor(suppressed);
         _isPenCursorSuppressed = suppressed;
     }
 

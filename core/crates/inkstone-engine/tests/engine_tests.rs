@@ -999,7 +999,7 @@ fn compatibility_background_archive_survives_undo_branch_and_mode_change() {
     let directory = temp_dir("undo_background");
     eng.undo_store = UndoArchiveStore::with_budget(16 * 1024 * 1024, directory.clone());
     eng.hot_undo_limit = 1024;
-    eng.background_undo = true;
+    eng.set_background_undo(true).unwrap();
     for red in [0.2, 0.4, 0.6] {
         eng.fill_pixels(InkColor::new(red, 0.0, 0.0)).unwrap();
     }
@@ -1010,10 +1010,10 @@ fn compatibility_background_archive_survives_undo_branch_and_mode_change() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !eng.past[0].is_cold() {
         assert!(std::time::Instant::now() < deadline, "archive did not finish");
-        eng.trim_undo_memory(false).unwrap();
+        eng.poll_background_undo().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    eng.background_undo = false;
+    eng.set_background_undo(false).unwrap();
     eng.undo().unwrap();
     assert_eq!(pixel_at(&eng.read_merged_pixels().unwrap(), 64, 32, 32)[0], 51);
     eng.undo().unwrap();
@@ -1025,6 +1025,29 @@ fn compatibility_background_archive_survives_undo_branch_and_mode_change() {
     drop(eng);
     assert_eq!(budget.used_bytes(), 0);
     let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn disabled_background_poll_leaves_normal_history_alone() {
+    let gpu = SoftwareGpu::new();
+    let mut eng = Engine::new_with_spec(gpu, 64, 64, 300, CanvasColorSpace::SRgb, false).unwrap();
+    for enable_first in [false, true] {
+        if enable_first {
+            eng.set_background_undo(true).unwrap();
+            eng.set_background_undo(false).unwrap();
+        }
+        eng.hot_undo_limit = usize::MAX;
+        for red in [0.2, 0.4, 0.6] {
+            eng.fill_pixels(InkColor::new(red, 0.0, 0.0)).unwrap();
+        }
+        let start = eng.past.len() - 3;
+        eng.hot_undo_limit = 1024;
+        eng.poll_background_undo().unwrap();
+        assert!(eng.past[start..].iter().all(|entry| !entry.is_cold()));
+        eng.trim_undo_memory(false).unwrap();
+        assert!(eng.past[start].is_cold());
+        assert!(!eng.past.last().unwrap().is_cold());
+    }
 }
 
 #[test]

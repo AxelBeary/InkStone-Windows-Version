@@ -178,7 +178,7 @@ public sealed unsafe partial class InkStoneSession : IDisposable
         if (!_backgroundUndo || !Monitor.TryEnter(_sync)) return;
         try
         {
-            if (_engine != 0) InkStoneNative.inkstone_engine_background_undo(_engine, 1);
+            if (_engine != 0) InkStoneNative.inkstone_engine_poll_background_undo(_engine);
         }
         finally { Monitor.Exit(_sync); }
     }

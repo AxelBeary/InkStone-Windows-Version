@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Input;
 using Microsoft.UI.System;
@@ -25,6 +26,8 @@ public sealed partial class MainWindow : Window
 {
     public StudioViewModel ViewModel { get; }
     private readonly ThemeSettings _themeSettings;
+    private readonly SemaphoreSlim _penModeChange = new(1);
+    private bool _windowClosed;
     private bool _isFullscreen;
     private ReferenceImageWindow? _referenceImage;
 
@@ -70,7 +73,8 @@ public sealed partial class MainWindow : Window
         Studio.CanvasControl.NativePenFailed += async reason =>
         {
             await ApplyPenCompatibilityAsync(false, save: true);
-            Studio.CanvasControl.ShowToast("原生笔输入不可用，已恢复默认模式。" + reason);
+            if (!_windowClosed && !Studio.CanvasControl.PenCompatibilityEnabled)
+                Studio.CanvasControl.ShowToast("原生笔输入不可用，已恢复默认模式。" + reason);
         };
         WindowRootGrid.Loaded += RestorePenCompatibility;
         Studio.ReferenceImageRequested += ShowReferenceImage;
@@ -110,7 +114,8 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, args) => args.Cancel = !ViewModel.SaveDocumentSilent();
         Closed += (_, _) =>
         {
-            Studio.CanvasControl.CloseNativePen();
+            _windowClosed = true;
+            Studio.CanvasControl.ClosePenInput();
             _referenceImage?.Close();
             _themeSettings.Changed -= OnSystemThemeChanged;
             Studio.CloseAllFloatingPanels();
@@ -855,16 +860,27 @@ public sealed partial class MainWindow : Window
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
                 await ApplyPenCompatibilityAsync(enable, save: true);
         }
-        finally { PenCompatibilityItem.IsEnabled = true; }
+        finally { if (!_windowClosed) PenCompatibilityItem.IsEnabled = true; }
     }
 
     private async Task ApplyPenCompatibilityAsync(bool enable, bool save)
+    {
+        await _penModeChange.WaitAsync();
+        try
+        {
+            if (!_windowClosed) await SwitchPenModeAsync(enable, save);
+        }
+        finally { _penModeChange.Release(); }
+    }
+
+    private async Task SwitchPenModeAsync(bool enable, bool save)
     {
         PenCompatibilityItem.IsEnabled = false;
         bool previous = Studio.CanvasControl.PenCompatibilityEnabled;
         try
         {
             await Studio.SetPenCompatibilityAsync(enable, this);
+            if (_windowClosed) return;
             ViewModel.Session.SetBackgroundUndo(enable);
             if (save)
             {
@@ -885,13 +901,33 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            await Studio.SetPenCompatibilityAsync(previous, this);
-            Studio.CanvasControl.ShowToast("无法切换兼容模式：" + ex.Message);
+            if (!_windowClosed)
+            {
+                try { await Studio.SetPenCompatibilityAsync(previous, this); }
+                catch (Exception restoreError)
+                {
+                    // Native setup falls back to WinUI on failure. Match the archive
+                    // policy to the receiver that actually survived the rollback.
+                    if (_windowClosed) return;
+                    try { ViewModel.Session.SetBackgroundUndo(Studio.CanvasControl.PenCompatibilityEnabled); }
+                    catch (Exception archiveError)
+                    {
+                        Studio.CanvasControl.ShowToast("恢复撤销归档时失败：" + archiveError.Message);
+                        return;
+                    }
+                    Studio.CanvasControl.ShowToast("恢复笔输入时失败：" + restoreError.Message);
+                    return;
+                }
+                if (!_windowClosed) Studio.CanvasControl.ShowToast("无法切换兼容模式：" + ex.Message);
+            }
         }
         finally
         {
-            PenCompatibilityItem.Text = Studio.CanvasControl.PenCompatibilityEnabled ? "关闭兼容模式" : "启动兼容模式";
-            PenCompatibilityItem.IsEnabled = true;
+            if (!_windowClosed)
+            {
+                PenCompatibilityItem.Text = Studio.CanvasControl.PenCompatibilityEnabled ? "关闭兼容模式" : "启动兼容模式";
+                PenCompatibilityItem.IsEnabled = true;
+            }
         }
     }
 
