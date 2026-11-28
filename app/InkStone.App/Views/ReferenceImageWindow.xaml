@@ -15,7 +15,12 @@
             <ToggleButton x:Name="PinButton" Content="置顶" Click="Pin_Click"
                 ToolTipService.ToolTip="保持在其他窗口上方" AutomationProperties.AutomationId="ReferencePin" />
         </StackPanel>
-        <Image x:Name="Preview" Grid.Row="1" Stretch="Uniform" AutomationProperties.Name="参考图" />
+        <ScrollView x:Name="ImageViewport" Grid.Row="1" ContentOrientation="None"
+                    ZoomMode="Enabled" MinZoomFactor="0.25" MaxZoomFactor="8"
+                    HorizontalScrollMode="Enabled" VerticalScrollMode="Enabled"
+                    AutomationProperties.AutomationId="ReferenceViewport" AutomationProperties.Name="参考图视图">
+            <Image x:Name="Preview" Stretch="Uniform" AutomationProperties.Name="参考图" />
+        </ScrollView>
         <TextBlock x:Name="Message" Grid.Row="2" Visibility="Collapsed" TextWrapping="Wrap"
             AutomationProperties.LiveSetting="Polite" />
     </Grid>
