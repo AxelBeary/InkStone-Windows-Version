@@ -64,6 +64,7 @@
                 AutomationProperties.Name="管理笔刷">
                 <Button.Flyout>
                     <MenuFlyout x:Name="ManageMenuFlyout">
+                        <MenuFlyoutItem x:Name="MenuImportItem" Text="导入笔刷…" Click="OnImportBrushesClick" AutomationProperties.AutomationId="BrushImportItem" />
                         <MenuFlyoutItem x:Name="MenuResetItem" Text="重置当前笔刷参数" Click="OnResetPresetClick" />
                         <MenuFlyoutSeparator x:Name="MenuCustomSep" />
                         <MenuFlyoutItem x:Name="MenuRenameItem" Text="重命名自定义笔刷…" Click="OnRenameCustomClick" />
@@ -75,6 +76,8 @@
             </Button>
 
             <!-- Inline Search Control -->
+            <ProgressRing x:Name="ImportProgress" Grid.Column="2" Width="18" Height="18" Visibility="Collapsed"
+                HorizontalAlignment="Left" IsActive="True" AutomationProperties.Name="正在导入笔刷" />
             <Grid Grid.Column="3">
                 <Button
                     x:Name="SearchOpenButton"
