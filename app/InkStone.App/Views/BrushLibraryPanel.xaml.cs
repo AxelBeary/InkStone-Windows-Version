@@ -228,7 +228,7 @@ public sealed partial class BrushLibraryPanel : UserControl
     private void OnRowClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
     {
         var host = (ContentControl)args.Element;
-        if (host.Tag is string id && _visibleRows.TryGetValue(id, out var row) && row.Button == host.Content)
+        if (host.Tag is string id && _visibleRows.TryGetValue(id, out var row) && ReferenceEquals(row.Button, host.Content))
             _visibleRows.Remove(id);
         host.Content = host.Tag = null;
     }
