@@ -989,32 +989,20 @@ public sealed unsafe class InkStoneSession : IDisposable
 
     public string? AddCustomPreset(string title, in InkBrushSettings settings)
     {
-        lock (_sync)
-        {
-            if (_library == 0) return null;
-            return InkStoneNative.inkstone_presets_add_custom(_library, title, in settings, out nint ptr) == InkStatus.Ok
-                ? InkStoneNative.ConsumeOwnedString(ptr)
-                : null;
-        }
+        var recipe = settings;
+        return WithGalleryIndex(() =>
+            InkStoneNative.inkstone_presets_add_custom(_library, title, in recipe, out nint ptr) == InkStatus.Ok
+                ? InkStoneNative.ConsumeOwnedString(ptr) : null, (string?)null);
     }
 
-    public InkStatus RenameCustomPreset(string presetId, string title)
-    {
-        lock (_sync)
-        {
-            if (_library == 0) return InkStatus.ErrInvalidState;
-            return InkStoneNative.inkstone_presets_rename_custom(_library, presetId, title);
-        }
-    }
+    public InkStatus RenameCustomPreset(string presetId, string title) =>
+        WithGalleryIndex(() => InkStoneNative.inkstone_presets_rename_custom(_library, presetId, title), InkStatus.ErrInvalidState);
 
-    public InkStatus DeleteCustomPreset(string presetId)
-    {
-        lock (_sync)
-        {
-            if (_library == 0) return InkStatus.ErrInvalidState;
-            return InkStoneNative.inkstone_presets_delete_custom(_library, presetId);
-        }
-    }
+    public InkStatus MoveCustomPreset(string presetId, string folder) =>
+        WithGalleryIndex(() => InkStoneNative.inkstone_presets_move_custom(_library, presetId, folder), InkStatus.ErrInvalidState);
+
+    public InkStatus DeleteCustomPreset(string presetId) =>
+        WithGalleryIndex(() => InkStoneNative.inkstone_presets_delete_custom(_library, presetId), InkStatus.ErrInvalidState);
 
     public string? LoadWorkspaceJson()
     {

@@ -25,7 +25,11 @@ public sealed partial class BrushLibraryPanel : UserControl
 
     private sealed record PresetRow(Button Button, TextBlock Title, FontIcon SelectionIcon);
 
-    private readonly List<(BrushPresetModel Preset, string Title)> _catalog = [];
+    private sealed record LibraryRow(string Title, InkBrushPresetGroup Group, string Path = "",
+        int Depth = 0, bool Expanded = false, BrushPresetModel? Preset = null, bool Empty = false);
+    private readonly HashSet<string> _expandedFolders = new(StringComparer.OrdinalIgnoreCase);
+    private List<LibraryRow> _rows = [];
+    private long _catalogRevision;
     private readonly Dictionary<string, PresetRow> _visibleRows = new(StringComparer.Ordinal);
     private StudioViewModel? _viewModel;
     private string? _selectedPresetId;
@@ -86,9 +90,7 @@ public sealed partial class BrushLibraryPanel : UserControl
             _syncQueued = false;
             if (!IsLoaded || _viewModel == null) return;
 
-            var presets = _viewModel.BrushPresets;
-            if (_catalog.Count != presets.Count || _catalog.Where((item, index) =>
-                !ReferenceEquals(item.Preset, presets[index]) || item.Title != presets[index].Title).Any())
+            if (_catalogRevision != _viewModel.BrushCatalogRevision)
             {
                 RebuildList();
             }
@@ -116,6 +118,7 @@ public sealed partial class BrushLibraryPanel : UserControl
         MenuCustomSep.Visibility = manageCustom;
         MenuRenameItem.Visibility = manageCustom;
         MenuDeleteItem.Visibility = manageCustom;
+        MenuMoveItem.Visibility = manageCustom;
     }
 
     private void SetRowSelected(PresetRow row, bool selected)
@@ -153,107 +156,132 @@ public sealed partial class BrushLibraryPanel : UserControl
 
     private void RebuildList()
     {
-        FoldersHost.Children.Clear();
-        _catalog.Clear();
+        _rows = [];
         _visibleRows.Clear();
-        _selectedPresetId = null;
-        if (_viewModel == null) return;
-
-        string query = SearchBox.Text.Trim();
-        bool filtering = !string.IsNullOrEmpty(query);
-        var presets = _viewModel.BrushPresets;
-
-        foreach (var preset in presets) _catalog.Add((preset, preset.Title));
-        UpdateSelection();
-
-        if (filtering)
+        if (_viewModel == null)
         {
-            var matches = presets
-                .Where(p => p.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            EmptySearchText.Visibility = matches.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var preset in matches)
-            {
-                FoldersHost.Children.Add(CreatePresetRow(preset));
-            }
+            FoldersHost.ItemsSource = _rows;
             return;
         }
-
-        EmptySearchText.Visibility = Visibility.Collapsed;
-
-        foreach (var group in GroupOrder)
+        _catalogRevision = _viewModel.BrushCatalogRevision;
+        string query = SearchBox.Text.Trim();
+        var presets = _viewModel.BrushPresets;
+        if (query.Length != 0)
         {
-            bool expanded = _viewModel.ExpandedBrushGroups.Contains(group);
-            var groupPresets = presets.Where(p => p.Group == group).ToList();
-
-            var folderBtn = new Button
+            foreach (var p in presets.Where(p => p.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                         p.Folder.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                _rows.Add(new(p.Title, p.Group, Preset: p));
+        }
+        else
+        {
+            foreach (var group in GroupOrder)
             {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(6, 5, 6, 5),
-                Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children =
-                    {
-                        new FontIcon
-                        {
-                            Glyph = expanded ? "\uE70D" : "\uE76C",
-                            FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
-                            FontSize = 10,
-                            Foreground = PanelThemeHelper.GetBrush(this, "InspectorSecondaryTextBrush"),
-                        },
-                        new FontIcon
-                        {
-                            Glyph = "\uE8B7",
-                            FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
-                            FontSize = 13,
-                            Foreground = PanelThemeHelper.GetBrush(this, "InspectorSecondaryTextBrush"),
-                        },
-                        new TextBlock
-                        {
-                            Text = group.Title(),
-                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                            FontSize = 12,
-                        },
-                    },
-                },
-            };
-            AutomationProperties.SetName(folderBtn, $"{group.Title()}分组");
-            var capturedGroup = group;
-            folderBtn.Click += (_, _) =>
-            {
-                if (!_viewModel.ExpandedBrushGroups.Add(capturedGroup))
-                {
-                    _viewModel.ExpandedBrushGroups.Remove(capturedGroup);
-                }
-                RebuildList();
-            };
-            FoldersHost.Children.Add(folderBtn);
-
-            if (expanded)
-            {
-                if (groupPresets.Count == 0)
-                {
-                    FoldersHost.Children.Add(new TextBlock
-                    {
-                        Text = "尚未保存笔刷",
-                        Margin = new Thickness(28, 4, 8, 6),
-                        FontSize = 12,
-                        Foreground = PanelThemeHelper.GetBrush(this, "InspectorSecondaryTextBrush"),
-                    });
-                }
-                else
-                {
-                    foreach (var preset in groupPresets)
-                    {
-                        FoldersHost.Children.Add(CreatePresetRow(preset));
-                    }
-                }
+                bool expanded = _viewModel.ExpandedBrushGroups.Contains(group);
+                _rows.Add(new(group.Title(), group, Expanded: expanded));
+                if (!expanded) continue;
+                var members = presets.Where(p => p.Group == group).ToList();
+                if (members.Count == 0) _rows.Add(new("尚未保存笔刷", group, Depth: 1, Empty: true));
+                else AppendFolderContents(group, "", 1, members);
             }
         }
+        EmptySearchText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        FoldersHost.ItemsSource = _rows;
+        UpdateSelection();
+    }
+
+    private void AppendFolderContents(InkBrushPresetGroup group, string prefix, int depth, List<BrushPresetModel> members)
+    {
+        // Only descend into open folders. Collapsed brush packs do not allocate rows or previews.
+        var children = new SortedDictionary<string, List<BrushPresetModel>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var preset in members)
+        {
+            if (preset.Folder.Length <= prefix.Length)
+            {
+                _rows.Add(new(preset.Title, group, Depth: depth, Preset: preset));
+                continue;
+            }
+            int end = preset.Folder.IndexOf('/', prefix.Length);
+            string name = end < 0 ? preset.Folder[prefix.Length..] : preset.Folder[prefix.Length..end];
+            if (!children.TryGetValue(name, out var list)) children[name] = list = [];
+            list.Add(preset);
+        }
+        foreach (var (name, contents) in children)
+        {
+            string path = prefix + name;
+            bool expanded = _expandedFolders.Contains(path);
+            _rows.Add(new(name, group, path, depth, expanded));
+            if (expanded) AppendFolderContents(group, path + "/", depth + 1, contents);
+        }
+    }
+
+    private void OnRowPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        var host = (ContentControl)args.Element;
+        var row = _rows[args.Index];
+        host.Margin = new Thickness(Math.Min(row.Depth, 5) * 8, 0, 0, 0);
+        host.Tag = row.Preset?.Id;
+        if (row.Preset is { } preset) host.Content = CreatePresetRow(preset);
+        else if (row.Empty) host.Content = new TextBlock { Text = row.Title, FontSize = 12, Margin = new Thickness(12, 4, 0, 4) };
+        else host.Content = CreateFolderButton(row);
+    }
+
+    private void OnRowClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        var host = (ContentControl)args.Element;
+        if (host.Tag is string id && _visibleRows.TryGetValue(id, out var row) && row.Button == host.Content)
+            _visibleRows.Remove(id);
+        host.Content = host.Tag = null;
+    }
+
+    private Button CreateFolderButton(LibraryRow row)
+    {
+        var folderBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(6, 5, 6, 5),
+            Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new FontIcon
+                    {
+                        Glyph = row.Expanded ? "\uE70D" : "\uE76C",
+                        FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
+                        FontSize = 10,
+                        Foreground = PanelThemeHelper.GetBrush(this, "InspectorSecondaryTextBrush"),
+                    },
+                    new FontIcon
+                    {
+                        Glyph = "\uE8B7",
+                        FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
+                        FontSize = 13,
+                        Foreground = PanelThemeHelper.GetBrush(this, "InspectorSecondaryTextBrush"),
+                    },
+                    new TextBlock
+                    {
+                        Text = row.Title,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        FontSize = 12,
+                    },
+                },
+            },
+        };
+        AutomationProperties.SetName(folderBtn, $"{row.Title}分组");
+        folderBtn.Click += (_, _) =>
+        {
+            if (_viewModel == null) return;
+            if (row.Depth == 0)
+            {
+                if (!_viewModel.ExpandedBrushGroups.Add(row.Group)) _viewModel.ExpandedBrushGroups.Remove(row.Group);
+            }
+            else if (!_expandedFolders.Add(row.Path)) _expandedFolders.Remove(row.Path);
+            RebuildList();
+        };
+        return folderBtn;
     }
 
     private Button CreatePresetRow(BrushPresetModel preset)
@@ -322,6 +350,7 @@ public sealed partial class BrushLibraryPanel : UserControl
 
         btn.Click += (_, _) =>
         {
+            RevealFolder(preset);
             _viewModel?.SelectBrushPreset(preset.Id);
             DismissSearch(clear: true);
         };
@@ -334,6 +363,9 @@ public sealed partial class BrushLibraryPanel : UserControl
             var delItem = new MenuFlyoutItem { Text = "删除笔刷…" };
             delItem.Click += (_, _) => PromptDeleteBrush(preset);
             menu.Items.Add(renameItem);
+            var moveItem = new MenuFlyoutItem { Text = "移动到文件夹…" };
+            moveItem.Click += (_, _) => PromptMoveBrush(preset);
+            menu.Items.Add(moveItem);
             menu.Items.Add(delItem);
             btn.ContextFlyout = menu;
         }
@@ -398,6 +430,45 @@ public sealed partial class BrushLibraryPanel : UserControl
         if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(box.Text))
         {
             _viewModel.RenameCustomBrush(preset.Id, box.Text);
+        }
+    }
+
+    private void OnMoveCustomClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel?.SelectedPreset is { IsFactory: false } preset) PromptMoveBrush(preset);
+    }
+
+    private async void PromptMoveBrush(BrushPresetModel preset)
+    {
+        if (_viewModel == null || XamlRoot == null) return;
+        var folders = _viewModel.BrushPresets.Select(p => p.Folder).Where(f => f.Length != 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var box = new AutoSuggestBox { Text = preset.Folder, PlaceholderText = "例如：人物/线稿", Header = "文件夹路径（留空移至自定义根目录）" };
+        box.TextChanged += (_, args) =>
+        {
+            if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+                box.ItemsSource = folders.Where(f => f.Contains(box.Text, StringComparison.OrdinalIgnoreCase)).ToArray();
+        };
+        box.SuggestionChosen += (_, args) => box.Text = (string)args.SelectedItem;
+        var dialog = new ContentDialog
+        {
+            Title = $"移动“{preset.Title}”", Content = box, PrimaryButtonText = "移动",
+            CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary, XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        _viewModel.MoveCustomBrush(preset, box.Text);
+        RevealFolder(preset);
+        RebuildList();
+    }
+
+    private void RevealFolder(BrushPresetModel preset)
+    {
+        _viewModel?.ExpandedBrushGroups.Add(preset.Group);
+        string path = "";
+        foreach (var name in preset.Folder.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            path = path.Length == 0 ? name : path + "/" + name;
+            _expandedFolders.Add(path);
         }
     }
 

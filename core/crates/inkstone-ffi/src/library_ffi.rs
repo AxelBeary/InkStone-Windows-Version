@@ -557,6 +557,7 @@ pub unsafe extern "C" fn inkstone_presets_list_json(
             id: &'a str,
             title: &'a str,
             group: i32,
+            folder: &'a str,
             brush: i32,
             size: f32,
             opacity: f32,
@@ -569,6 +570,7 @@ pub unsafe extern "C" fn inkstone_presets_list_json(
                 id: &p.id,
                 title: &p.title,
                 group: p.group as i32,
+                folder: &p.folder,
                 brush: p.recipe.brush as i32,
                 size: p.recipe.size,
                 opacity: p.recipe.opacity,
@@ -615,6 +617,23 @@ pub unsafe extern "C" fn inkstone_presets_rename_custom(
         let id = cstr_to_str(utf8_preset_id, "utf8_preset_id")?;
         let title = cstr_to_str(utf8_title, "utf8_title")?;
         (*lib).lib.rename_custom_preset(id, title)?;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_presets_move_custom(
+    lib: *mut InkLibrary,
+    utf8_preset_id: *const c_char,
+    utf8_folder: *const c_char,
+) -> InkStatus {
+    ffi_guard(|| {
+        if lib.is_null() {
+            return Err(InkError::NullPointer("lib".into()));
+        }
+        let id = cstr_to_str(utf8_preset_id, "utf8_preset_id")?;
+        let folder = cstr_to_str(utf8_folder, "utf8_folder")?;
+        (*lib).lib.move_custom_preset(id, folder)?;
         Ok(())
     })
 }

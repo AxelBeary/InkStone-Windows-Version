@@ -890,6 +890,7 @@ impl ProjectLibrary {
             ),
             title: name,
             group: BrushPresetGroup::Custom,
+            folder: String::new(),
             recipe,
         };
         let _guard = self.brush_lock.lock();
@@ -902,12 +903,21 @@ impl ProjectLibrary {
 
     pub fn rename_custom_preset(&self, id: &str, title: &str) -> IoResult<BrushPreset> {
         let name = validate_preset_title(title)?;
+        self.update_custom_preset(id, |preset| preset.title = name)
+    }
+
+    pub fn move_custom_preset(&self, id: &str, folder: &str) -> IoResult<BrushPreset> {
+        let folder = normalize_preset_folder(folder)?;
+        self.update_custom_preset(id, |preset| preset.folder = folder)
+    }
+
+    fn update_custom_preset(&self, id: &str, update: impl FnOnce(&mut BrushPreset)) -> IoResult<BrushPreset> {
         let _guard = self.brush_lock.lock();
         let mut list = self.read_custom_presets_unlocked()?;
         let Some(idx) = list.iter().position(|p| p.id == id) else {
             return Err(IoError::NotFound("找不到这支自定义笔刷。".into()));
         };
-        list[idx].title = name;
+        update(&mut list[idx]);
         let updated = list[idx].clone();
         let json = serde_json::to_vec_pretty(&list)?;
         atomic_write_bytes(&self.custom_brushes_path, &json)?;
@@ -963,6 +973,18 @@ impl ProjectLibrary {
         let parsed: WorkspaceState = serde_json::from_str(json)?;
         self.save_workspace_state(&parsed)
     }
+}
+
+/// Folder paths are virtual brush-library locations, independent of the filesystem.
+pub fn normalize_preset_folder(folder: &str) -> IoResult<String> {
+    let mut names = Vec::new();
+    for name in folder.split('/').map(str::trim).filter(|name| !name.is_empty()) {
+        if names.len() >= 32 || name.len() > 512 || name.chars().any(char::is_control) {
+            return Err(IoError::InvalidArg("笔刷文件夹名称或层级超出范围。".into()));
+        }
+        names.push(name);
+    }
+    Ok(names.join("/"))
 }
 
 fn validate_preset_title(title: &str) -> IoResult<String> {
@@ -1082,6 +1104,7 @@ fn make_factory_preset(
         id: id.to_string(),
         title: title.unwrap_or_else(|| brush.title()).to_string(),
         group,
+        folder: String::new(),
         recipe: BrushRecipe {
             brush,
             profile,

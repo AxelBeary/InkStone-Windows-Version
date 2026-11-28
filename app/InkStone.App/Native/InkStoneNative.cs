@@ -617,6 +617,9 @@ public static unsafe partial class InkStoneNative
     public static partial InkStatus inkstone_presets_rename_custom(nint lib, string utf8PresetId, string utf8Title);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial InkStatus inkstone_presets_move_custom(nint lib, string utf8PresetId, string utf8Folder);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     public static partial InkStatus inkstone_presets_delete_custom(nint lib, string utf8PresetId);
 
     [LibraryImport(DllName)]

@@ -12,7 +12,12 @@
         </Grid.RowDefinitions>
 
         <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="8,6,8,6">
-            <StackPanel x:Name="FoldersHost" Spacing="4" />
+            <ItemsRepeater x:Name="FoldersHost" ElementPrepared="OnRowPrepared" ElementClearing="OnRowClearing">
+                <ItemsRepeater.Layout><StackLayout Spacing="4" /></ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate><ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False" /></DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
         </ScrollViewer>
 
         <TextBlock
@@ -62,6 +67,7 @@
                         <MenuFlyoutItem x:Name="MenuResetItem" Text="重置当前笔刷参数" Click="OnResetPresetClick" />
                         <MenuFlyoutSeparator x:Name="MenuCustomSep" />
                         <MenuFlyoutItem x:Name="MenuRenameItem" Text="重命名自定义笔刷…" Click="OnRenameCustomClick" />
+                        <MenuFlyoutItem x:Name="MenuMoveItem" Text="移动到文件夹…" Click="OnMoveCustomClick" />
                         <MenuFlyoutItem x:Name="MenuDeleteItem" Text="删除自定义笔刷…" Click="OnDeleteCustomClick" />
                     </MenuFlyout>
                 </Button.Flyout>

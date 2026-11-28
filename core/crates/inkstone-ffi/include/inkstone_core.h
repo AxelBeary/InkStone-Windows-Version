@@ -992,6 +992,11 @@ INKSTONE_API InkStatus inkstone_presets_rename_custom(
     const char* utf8_preset_id,
     const char* utf8_title);
 
+INKSTONE_API InkStatus inkstone_presets_move_custom(
+    InkLibrary* lib,
+    const char* utf8_preset_id,
+    const char* utf8_folder);
+
 INKSTONE_API InkStatus inkstone_presets_delete_custom(
     InkLibrary* lib,
     const char* utf8_preset_id);

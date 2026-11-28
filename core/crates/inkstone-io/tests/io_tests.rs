@@ -811,6 +811,9 @@ fn library_presets_templates_and_workspace_persistence() {
     recipe.size = 42.0;
     let custom = recovered_lib.add_custom_preset("我的厚涂", recipe).unwrap();
     assert_eq!(custom.group, BrushPresetGroup::Custom);
+    assert!(custom.folder.is_empty());
+    recovered_lib.move_custom_preset(&custom.id, " 素描 / 铅笔 ").unwrap();
+    assert_eq!(recovered_lib.preset(&custom.id).unwrap().folder, "素描/铅笔");
     let renamed = recovered_lib
         .rename_custom_preset(&custom.id, "改名厚涂")
         .unwrap();

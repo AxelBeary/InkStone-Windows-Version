@@ -46,6 +46,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
 
         InitializeFactoryPalettes();
         InitializeGradientPresets();
+        BrushPresets.CollectionChanged += (_, _) => BrushCatalogRevision++;
         InitializeFactoryBrushPresets();
         LoadCustomBrushPresets();
         LoadWorkspaceState();
@@ -329,6 +330,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     // ── Collections (never replaced — always Clear + Add) ────────────────────
     public ObservableCollection<LayerItemViewModel> Layers { get; } = [];
     public ObservableCollection<BrushPresetModel> BrushPresets { get; } = [];
+    public long BrushCatalogRevision { get; private set; }
     public ObservableCollection<RgbColor> RecentColors { get; } = [];
     public ObservableCollection<ColorPaletteModel> ColorPalettes { get; } = [];
     public ObservableCollection<GradientPresetModel> GradientPresets { get; } = [];
@@ -688,7 +690,11 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         if (string.IsNullOrEmpty(clean)) return null;
         var nativeSettings = BuildNativeBrushSettings();
         string? newId = Session.AddCustomPreset(clean, in nativeSettings);
-        newId ??= $"custom.{Guid.NewGuid()}";
+        if (newId == null)
+        {
+            RaiseNotification("无法保存笔刷");
+            return null;
+        }
         var model = new BrushPresetModel
         {
             Id = newId,
@@ -716,18 +722,41 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         if (string.IsNullOrEmpty(clean)) return;
         if (_presetById.TryGetValue(presetId, out var preset) && !preset.IsFactory)
         {
-            Session.RenameCustomPreset(presetId, clean);
+            if (Session.RenameCustomPreset(presetId, clean) != InkStatus.Ok)
+            {
+                RaiseNotification("无法重命名笔刷");
+                return;
+            }
             preset.Title = clean;
+            BrushCatalogRevision++;
             if (SelectedPresetId == presetId) SelectedPresetTitle = clean;
             StateSynced?.Invoke();
         }
+    }
+
+    public void MoveCustomBrush(BrushPresetModel preset, string folder)
+    {
+        if (preset.IsFactory) return;
+        string path = string.Join('/', folder.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        if (Session.MoveCustomPreset(preset.Id, path) != InkStatus.Ok)
+        {
+            RaiseNotification(InkStoneNative.GetLastError() ?? "无法移动笔刷");
+            return;
+        }
+        preset.Folder = path;
+        BrushCatalogRevision++;
+        StateSynced?.Invoke();
     }
 
     public void DeleteCustomBrush(string presetId)
     {
         if (_presetById.TryGetValue(presetId, out var preset) && !preset.IsFactory)
         {
-            Session.DeleteCustomPreset(presetId);
+            if (Session.DeleteCustomPreset(presetId) != InkStatus.Ok)
+            {
+                RaiseNotification("无法删除笔刷");
+                return;
+            }
             _presetById.Remove(presetId);
             BrushPresets.Remove(preset);
             if (SelectedPresetId == presetId) SelectBrushPreset("nineteen");

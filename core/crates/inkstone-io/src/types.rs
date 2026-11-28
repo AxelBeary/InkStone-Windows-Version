@@ -966,5 +966,7 @@ pub struct BrushPreset {
     pub id: String,
     pub title: String,
     pub group: BrushPresetGroup,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
     pub recipe: BrushRecipe,
 }
