@@ -30,7 +30,7 @@ use inkstone_engine::{
     selection::{expand_mask, feather_mask, lasso_rasterize, wand_select, PixelMask},
     software_gpu::SoftwareGpu,
     types::{
-        Affine2D, Blend, BrushSettings, CanvasColorSpace, LayerKind, LayerMaskSource, MaskOp,
+        Affine2D, Blend, BrushFamily, BrushSettings, CanvasColorSpace, LayerKind, LayerMaskSource, MaskOp,
         PointF, RectF, Sample, TileKey, Tool, WandOptions, WillowMode, TILE_SIDE,
     },
     undo::{UndoArchiveStore, MAX_UNDO_STEPS},
@@ -293,6 +293,115 @@ fn stroke_sampler_30hz_vs_120hz_and_airbrush_hold() {
         "Airbrush hold over 5 ticks should emit 5 stationary dabs, got {}",
         held.len()
     );
+}
+
+#[test]
+fn d3d12_airbrush_sweeps_stay_even_with_sparse_or_coalesced_input() {
+    let mut settings = BrushSettings {
+        brush: BrushFamily::Air,
+        size: 181.0,
+        opacity: 1.0,
+        color: InkColor::BLACK,
+        ..BrushSettings::default()
+    };
+    let profile = settings.profile_mut();
+    profile.hardness = 0.25;
+    profile.spacing = 0.08;
+    profile.flow = 0.8;
+
+    let sweep = |steps: usize, duration: f64, batch_size: usize| {
+        let mut engine = new_gpu_engine(1152, 192, false);
+        engine.begin_stroke(settings.clone(), Tool::Brush, None).unwrap();
+        let samples: Vec<_> = (0..=steps).map(|i| {
+            let t = i as f64 / steps as f64;
+            Sample::new(96.5 + 960.0 * t as f32, 96.5, 0.7, 0.0, 0.0, t * duration)
+        }).collect();
+        for batch in samples.chunks(batch_size) {
+            engine.push_samples(batch).unwrap();
+        }
+        engine.end_stroke().unwrap();
+        engine.read_merged_pixels().unwrap()
+    };
+
+    let fast = sweep(6, 0.2, 1);            // 30 Hz, individual pointer messages
+    let dense = sweep(24, 0.2, 8);          // 120 Hz, coalesced history
+    let shared_time = sweep(24, 0.0, 8);    // multiple positions with one device timestamp
+    let slow = sweep(120, 2.0, 4);
+    let plateau = pixel_at(&fast, 1152, 192, 96)[3];
+    for x in 192..960 {
+        let center = pixel_at(&fast, 1152, x, 96)[3];
+        assert!(center >= 24, "fast pass faded out at {x}: {center}");
+        assert!(center.abs_diff(plateau) <= 2, "uneven centerline at {x}: {center} vs {plateau}");
+        for image in [&dense, &shared_time] {
+            let other = pixel_at(image, 1152, x, 96)[3];
+            assert!(center.abs_diff(other) <= 2, "packet-dependent deposit at {x}: {center} vs {other}");
+        }
+        assert!(pixel_at(&slow, 1152, x, 96)[3] > center + 10);
+        let shoulder = pixel_at(&fast, 1152, x, 136)[3];
+        assert!(shoulder > 0 && shoulder < center);
+        assert_eq!(pixel_at(&fast, 1152, x, 185)[3], 0);
+    }
+}
+
+#[test]
+fn d3d12_soft_airbrush_pressure_spacing_and_repeated_passes() {
+    let mut settings = BrushSettings::default();
+    BrushCatalog::factory_preset_for(BrushFamily::Air).recipe.apply_to(&mut settings);
+    settings.size = 96.0;
+    settings.color = InkColor::BLACK;
+    let mut engine = new_gpu_engine(576, 400, false);
+    for (y, pressure, spacing, passes) in [
+        (50.5, 0.15, 0.08, 1),
+        (150.5, 1.0, 0.04, 1),
+        (250.5, 1.0, 0.12, 1),
+        (350.5, 1.0, 0.08, 3),
+    ] {
+        settings.profile_mut().spacing = spacing;
+        for _ in 0..passes {
+            engine.begin_stroke(settings.clone(), Tool::Brush, None).unwrap();
+            engine.push_samples(&[
+                Sample::new(48.5, y, pressure, 0.0, 0.0, 0.0),
+                Sample::new(528.5, y, pressure, 0.0, 0.0, 0.1),
+            ]).unwrap();
+            engine.end_stroke().unwrap();
+        }
+    }
+    let pixels = engine.read_merged_pixels().unwrap();
+    let alpha = |y| pixel_at(&pixels, 576, 280, y)[3];
+    let light = alpha(50);
+    let firm = alpha(150);
+    assert!(light > 0 && light < firm / 4 && alpha(70) > 0);
+    assert!(firm.abs_diff(alpha(250)) <= 2, "spacing changed the tone");
+    for y in 150..197 {
+        assert!(alpha(y + 1) <= alpha(y), "radial halo at {y}");
+    }
+    let triple = 255.0 * (1.0 - (1.0 - firm as f32 / 255.0).powi(3));
+    assert!((alpha(350) as f32 - triple).abs() <= 3.0, "uneven glazing");
+}
+
+#[test]
+fn airbrush_resuming_after_a_hold_only_charges_the_path_once() {
+    let settings = BrushSettings {
+        brush: BrushFamily::Air,
+        ..BrushSettings::default()
+    };
+    let start = Sample::new(20.0, 20.0, 1.0, 0.0, 0.0, 0.0);
+    let mut sampler = StrokeSampler::new(settings, Tool::Brush);
+    sampler.input(start);
+    let mut held = sampler.clone();
+    for _ in 0..12 {
+        assert_eq!(held.air_hold(start, 0.02).len(), 1);
+    }
+    // The first segment after dwelling only owes its distance-based deposit.
+    let end = Sample::new(276.0, 20.0, 1.0, 0.0, 0.0, 0.0);
+    let reference = sampler.input(end);
+    let resumed = held.input(Sample { time: 0.30, ..end });
+    assert!(reference.len() > 10);
+    assert_eq!(reference.len(), resumed.len());
+    for (a, b) in reference.iter().zip(&resumed) {
+        assert_eq!(a.shape, b.shape);
+        assert!((a.dynamics[2] - b.dynamics[2]).abs() < 1e-5);
+    }
 }
 
 // ============================================================================

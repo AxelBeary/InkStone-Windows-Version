@@ -2493,11 +2493,6 @@ impl<G: GpuBackend> Engine<G> {
         } else {
             [0.0f32, 0.0f32]
         };
-        let duration = if set.brush == crate::types::BrushFamily::Air {
-            3.7
-        } else {
-            0.6
-        };
         let mut dabs = Vec::new();
         for i in 0..=90 {
             let t = (i as f64) / 90.0;
@@ -2510,7 +2505,7 @@ impl<G: GpuBackend> Engine<G> {
                 ),
                 pressure: (0.10 + 0.9 * amp.powf(0.62)) as f32,
                 tilt,
-                time: t * duration,
+                time: t * 0.6,
                 roll: 0.0,
                 is_eraser: false,
             };

@@ -338,6 +338,11 @@ impl BrushPreviewKey {
     }
 }
 
+enum AirbrushExposure {
+    Moving(f64),
+    Timed(f64),
+}
+
 /// Arc-length phase persists across event and display batches so 30 Hz and 120 Hz
 /// input produce identical dab spacing and dynamics.
 #[derive(Debug, Clone)]
@@ -386,7 +391,7 @@ impl StrokeSampler {
         self.last_angle
     }
 
-    fn dab(&self, s: Sample, angle: f32, elapsed: f64) -> Dab {
+    fn dab(&self, s: Sample, angle: f32, air: AirbrushExposure) -> Dab {
         let p = clamp_f32(s.pressure, 0.001, 1.0);
         let brush = if self.tool == Tool::Eraser {
             BrushFamily::Hard
@@ -401,14 +406,7 @@ impl StrokeSampler {
         } else {
             1.0
         };
-        let mut flow = if brush == BrushFamily::Air && self.tool != Tool::Eraser {
-            let rate = 0.4 + 2.4 * if self.profile.pressure_flow_enabled { p } else { 1.0 };
-            clamp_f32(
-                (1.0 - (-(elapsed as f32) * rate).exp()) * (self.profile.flow / 0.35),
-                0.001,
-                1.0,
-            )
-        } else if brush == BrushFamily::Nineteen && self.tool != Tool::Eraser {
+        let mut flow = if brush == BrushFamily::Nineteen && self.tool != Tool::Eraser {
             let base = clamp_f32(self.profile.flow * flow_factor, 0.01, 0.99);
             let contact = if self.profile.tip_shape == BrushTipShape::ObtuseTriangle {
                 1.55
@@ -440,7 +438,7 @@ impl StrokeSampler {
             orientation = angle;
         }
 
-        Dab {
+        let mut dab = Dab {
             shape: [
                 s.point.x,
                 s.point.y,
@@ -452,7 +450,23 @@ impl StrokeSampler {
             bristle_travel: 0.0,
             bristle_direction: angle,
             _pad: 0,
+        };
+        if self.tool == Tool::Brush && brush == BrushFamily::Air {
+            let strength = (self.profile.flow * flow_factor).clamp(0.0, 1.0);
+            let hold_rate = 8.0 * strength;
+            let density = match air {
+                AirbrushExposure::Timed(seconds) => hold_rate * seconds as f32,
+                AirbrushExposure::Moving(seconds) => {
+                    // Divide the desired coverage over the overlapping dabs in one tip diameter.
+                    let step = self.spacing(&dab) as f32 / (2.0 * dab.shape[2]);
+                    let path_density = -(-strength.min(0.99)).ln_1p() * step;
+                    // A quick sweep retains its coverage; a slower sweep picks up time continuously.
+                    path_density.hypot(hold_rate * seconds as f32)
+                }
+            };
+            dab.dynamics[2] = -(-density).exp_m1();
         }
+        dab
     }
 
     fn spacing(&self, d: &Dab) -> f64 {
@@ -471,7 +485,7 @@ impl StrokeSampler {
     }
 
     fn start_dab(&mut self, s: Sample, angle: f32) -> Dab {
-        let first = self.dab(s, angle, 1.0 / 60.0);
+        let first = self.dab(s, angle, AirbrushExposure::Timed(1.0 / 60.0));
         self.last_dab_time = Some(s.time);
         self.remaining = self.spacing(&first);
         first
@@ -600,6 +614,8 @@ impl StrokeSampler {
 
         let mut dabs = self.resolve_start(start_angle);
         let mut at = self.remaining;
+        // After a hold the elapsed interval was spent at rest. Resume on the sensor clock.
+        let mut last_dab_time = self.last_dab_time.unwrap_or(end.time);
         while at <= distance {
             let t = at / distance;
             let ft = t as f32;
@@ -620,17 +636,18 @@ impl StrokeSampler {
                 roll: start.roll + roll_delta * ft,
                 is_eraser: end.is_eraser,
             };
-            let elapsed = clamp_f64(
-                sample.time - self.last_dab_time.unwrap_or(start.time),
-                0.00001,
-                0.25,
+            let elapsed = (sample.time - last_dab_time).clamp(0.0, 0.25);
+            let d = self.dab(
+                sample,
+                start_angle + (self.last_angle - start_angle) * ft,
+                AirbrushExposure::Moving(elapsed),
             );
-            let d = self.dab(sample, start_angle + (self.last_angle - start_angle) * ft, elapsed);
-            self.last_dab_time = Some(sample.time);
+            last_dab_time = last_dab_time.max(sample.time);
             self.remaining = self.spacing(&d);
             dabs.push(d);
             at += self.remaining;
         }
+        self.last_dab_time = Some(last_dab_time);
         self.remaining = at - distance;
         dabs
     }
@@ -643,7 +660,7 @@ impl StrokeSampler {
                     let end = Sample { point: raw.point, ..start };
                     let mut dabs = self.segment(start, end);
                     if dabs.last().is_none_or(|d| PointF::new(d.shape[0], d.shape[1]).distance(end.point) > 0.25) {
-                        dabs.push(self.dab(end, self.last_angle, 0.00001));
+                        dabs.push(self.dab(end, self.last_angle, AirbrushExposure::Timed(0.00001)));
                     }
                     return dabs;
                 }
@@ -653,21 +670,18 @@ impl StrokeSampler {
     }
 
     pub fn air_hold(&mut self, mut s: Sample, elapsed: f64) -> Vec<Dab> {
+        let dt = elapsed.clamp(0.0, 0.06);
+        let Some(previous) = self.previous else { return Vec::new() };
+        if self.tool != Tool::Brush || self.settings.brush != BrushFamily::Air || dt <= 0.0 {
+            return Vec::new();
+        }
         self.prediction_velocity = PointF::ZERO;
-        if self.tool == Tool::Brush && self.profile.smoothing > 0.0 {
-            if let Some(prev) = self.previous { s.point = prev.point; }
+        if self.profile.smoothing > 0.0 {
+            s.point = previous.point;
         }
         let mut dabs = self.resolve_start(0.0);
-        let dt = elapsed.clamp(0.0, 0.06);
-        let prev_time = self.previous.map(|p| p.time).unwrap_or(s.time);
-        let last_time = self.last_dab_time.unwrap_or(s.time);
-        let next = prev_time.max(last_time) + dt;
-        if let Some(prev) = &mut self.previous {
-            prev.time = next;
-        }
-        self.last_dab_time = Some(next);
-        let d = self.dab(s, self.last_angle, dt);
-        dabs.push(d);
+        self.last_dab_time = None;
+        dabs.push(self.dab(s, self.last_angle, AirbrushExposure::Timed(dt)));
         dabs
     }
 }
