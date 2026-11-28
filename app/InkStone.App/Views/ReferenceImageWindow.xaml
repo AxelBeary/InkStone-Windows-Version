@@ -45,11 +45,12 @@
                             <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SubtleFillColorTransparentBrush" />
                             <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
                             <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="SubtleFillColorTransparentBrush" />
-                            <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="AccentTextFillColorPrimaryBrush" />
-                            <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="AccentTextFillColorPrimaryBrush" />
-                            <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="AccentTextFillColorSecondaryBrush" />
                         </ToggleButton.Resources>
-                        <FontIcon x:Name="PinGlyph" Glyph="&#xE718;" FontSize="15" />
+                        <FontIcon Glyph="&#xE718;" FontSize="15" Foreground="Black" RenderTransformOrigin="0.5,0.5">
+                            <FontIcon.RenderTransform>
+                                <RotateTransform x:Name="PinRotation" />
+                            </FontIcon.RenderTransform>
+                        </FontIcon>
                     </ToggleButton>
                 </StackPanel>
             </TitleBar.LeftHeader>
