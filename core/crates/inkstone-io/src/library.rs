@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -240,7 +240,7 @@ impl ProjectLibrary {
     }
 
     pub fn project_path(&self, id: Uuid) -> PathBuf {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         if let Some(p) = state.projects.iter().find(|p| p.id == id) {
             self.projects_dir.join(&p.file_name)
         } else {
@@ -250,7 +250,7 @@ impl ProjectLibrary {
     }
 
     pub fn thumb_path(&self, id: Uuid) -> PathBuf {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         if let Some(p) = state.projects.iter().find(|p| p.id == id) {
             self.thumbs_dir.join(&p.thumb_file_name)
         } else {
@@ -260,11 +260,11 @@ impl ProjectLibrary {
     }
 
     pub fn sort(&self) -> LibrarySort {
-        self.state.lock().unwrap().sort
+        self.state.lock().sort
     }
 
     pub fn set_sort(&self, sort: LibrarySort) -> IoResult<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.sort == sort {
             return Ok(());
         }
@@ -280,7 +280,6 @@ impl ProjectLibrary {
     pub fn project(&self, id: Uuid) -> Option<LibraryProject> {
         self.state
             .lock()
-            .unwrap()
             .projects
             .iter()
             .find(|p| p.id == id)
@@ -290,7 +289,6 @@ impl ProjectLibrary {
     pub fn stack(&self, id: Uuid) -> Option<LibraryStack> {
         self.state
             .lock()
-            .unwrap()
             .stacks
             .iter()
             .find(|s| s.id == id)
@@ -397,7 +395,7 @@ impl ProjectLibrary {
 
     /// Updates library metadata after a document file has been written to `project_path(id)`.
     pub fn finish_save(&self, id: Uuid, doc: &PaintingDocument) -> IoResult<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(idx) = state.projects.iter().position(|p| p.id == id) else {
             return Err(IoError::NotFound("在作品库中找不到该画稿。".into()));
         };
@@ -476,7 +474,7 @@ impl ProjectLibrary {
         if trimmed.is_empty() {
             return Err(IoError::InvalidArg("请输入作品名称。".into()));
         }
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(idx) = state.projects.iter().position(|p| p.id == id) else {
             return Err(IoError::NotFound("找不到此作品。".into()));
         };
@@ -499,7 +497,7 @@ impl ProjectLibrary {
     }
 
     pub fn delete_project(&self, id: Uuid) -> IoResult<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(idx) = state.projects.iter().position(|project| project.id == id) else {
             return Ok(());
         };
@@ -519,7 +517,7 @@ impl ProjectLibrary {
     }
 
     pub fn set_locked(&self, id: Uuid, locked: bool) -> IoResult<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(idx) = state.projects.iter().position(|p| p.id == id) else {
             return Err(IoError::NotFound("找不到此作品。".into()));
         };
@@ -540,7 +538,7 @@ impl ProjectLibrary {
             created_at: now,
             modified_at: now,
         };
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let prev_projects = state.projects.clone();
         let prev_stacks = state.stacks.clone();
 
@@ -560,7 +558,7 @@ impl ProjectLibrary {
     }
 
     pub fn add_to_stack(&self, project_id: Uuid, stack_id: Uuid) -> IoResult<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if !state.stacks.iter().any(|s| s.id == stack_id) {
             return Err(IoError::NotFound("找不到目标叠放组。".into()));
         }
@@ -580,7 +578,7 @@ impl ProjectLibrary {
     }
 
     pub fn remove_from_stack(&self, project_id: Uuid) -> IoResult<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(idx) = state.projects.iter().position(|p| p.id == project_id) else {
             return Err(IoError::NotFound("找不到此作品。".into()));
         };
@@ -603,7 +601,7 @@ impl ProjectLibrary {
         if trimmed.is_empty() {
             return Err(IoError::InvalidArg("请输入叠放组名称。".into()));
         }
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(idx) = state.stacks.iter().position(|s| s.id == stack_id) else {
             return Err(IoError::NotFound("找不到叠放组。".into()));
         };
@@ -618,7 +616,7 @@ impl ProjectLibrary {
     }
 
     pub fn ungroup_stack(&self, stack_id: Uuid) -> IoResult<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(s_idx) = state.stacks.iter().position(|s| s.id == stack_id) else {
             return Err(IoError::NotFound("找不到叠放组。".into()));
         };
@@ -639,7 +637,7 @@ impl ProjectLibrary {
     }
 
     pub fn delete_stack(&self, stack_id: Uuid, delete_projects: bool) -> IoResult<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(s_idx) = state.stacks.iter().position(|s| s.id == stack_id) else {
             return Err(IoError::NotFound("找不到叠放组。".into()));
         };
@@ -678,7 +676,7 @@ impl ProjectLibrary {
     }
 
     pub fn sorted_top_level_items(&self, search: &str, locked_only: bool) -> GalleryListing {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let query = search.trim().to_lowercase();
         let mut items = Vec::new();
 
@@ -726,7 +724,7 @@ impl ProjectLibrary {
     }
 
     pub fn sorted_projects_in_stack(&self, stack_id: Uuid, search: &str) -> GalleryListing {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let query = search.trim().to_lowercase();
         let mut filtered: Vec<LibraryProject> = state
             .projects
@@ -769,7 +767,7 @@ impl ProjectLibrary {
         }
 
         entry.file_size_bytes = file_size(&self.projects_dir.join(&entry.file_name));
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let prev_stacks = state.stacks.clone();
         state.projects.push(entry.clone());
         if let Some(sid) = entry.stack_id {
@@ -794,7 +792,7 @@ impl ProjectLibrary {
         let mut recovered = Vec::new();
 
         {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock();
             let existing_ids: HashSet<Uuid> = state.projects.iter().map(|p| p.id).collect();
             let stack_ids: HashSet<Uuid> = state.stacks.iter().map(|s| s.id).collect();
 
@@ -841,7 +839,7 @@ impl ProjectLibrary {
         }
 
         if !recovered.is_empty() {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             state.projects.extend(recovered);
             if self.write_index(&state).is_err() {
                 return;
@@ -862,7 +860,7 @@ impl ProjectLibrary {
     // ------------------------------------------------------------------------
 
     pub fn custom_presets(&self) -> IoResult<Vec<BrushPreset>> {
-        let _guard = self.brush_lock.lock().unwrap();
+        let _guard = self.brush_lock.lock();
         self.read_custom_presets_unlocked()
     }
 
@@ -894,7 +892,7 @@ impl ProjectLibrary {
             group: BrushPresetGroup::Custom,
             recipe,
         };
-        let _guard = self.brush_lock.lock().unwrap();
+        let _guard = self.brush_lock.lock();
         let mut list = self.read_custom_presets_unlocked()?;
         list.push(preset.clone());
         let json = serde_json::to_vec_pretty(&list)?;
@@ -904,7 +902,7 @@ impl ProjectLibrary {
 
     pub fn rename_custom_preset(&self, id: &str, title: &str) -> IoResult<BrushPreset> {
         let name = validate_preset_title(title)?;
-        let _guard = self.brush_lock.lock().unwrap();
+        let _guard = self.brush_lock.lock();
         let mut list = self.read_custom_presets_unlocked()?;
         let Some(idx) = list.iter().position(|p| p.id == id) else {
             return Err(IoError::NotFound("找不到这支自定义笔刷。".into()));
@@ -917,7 +915,7 @@ impl ProjectLibrary {
     }
 
     pub fn remove_custom_preset(&self, id: &str) -> IoResult<()> {
-        let _guard = self.brush_lock.lock().unwrap();
+        let _guard = self.brush_lock.lock();
         let mut list = self.read_custom_presets_unlocked()?;
         let Some(idx) = list.iter().position(|p| p.id == id) else {
             return Err(IoError::NotFound("找不到这支自定义笔刷。".into()));
@@ -940,7 +938,7 @@ impl ProjectLibrary {
     // ------------------------------------------------------------------------
 
     pub fn load_workspace_state(&self) -> WorkspaceState {
-        let _guard = self.workspace_lock.lock().unwrap();
+        let _guard = self.workspace_lock.lock();
         let Ok(bytes) = fs::read(&self.workspace_state_path) else {
             return WorkspaceState::default();
         };
@@ -948,13 +946,13 @@ impl ProjectLibrary {
     }
 
     pub fn save_workspace_state(&self, state: &WorkspaceState) -> IoResult<()> {
-        let _guard = self.workspace_lock.lock().unwrap();
+        let _guard = self.workspace_lock.lock();
         let json = serde_json::to_vec_pretty(state)?;
         atomic_write_bytes(&self.workspace_state_path, &json)
     }
 
     pub fn load_workspace_json(&self) -> IoResult<String> {
-        let _guard = self.workspace_lock.lock().unwrap();
+        let _guard = self.workspace_lock.lock();
         if !self.workspace_state_path.exists() {
             return Ok(serde_json::to_string_pretty(&WorkspaceState::default())?);
         }

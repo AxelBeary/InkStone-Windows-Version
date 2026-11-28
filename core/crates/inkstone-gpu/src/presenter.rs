@@ -116,7 +116,7 @@ impl SwapChainPresenter {
         };
 
         let swap_chain1 = {
-            let inner = gpu.inner.lock().unwrap();
+            let inner = gpu.inner.lock();
             gpu.factory
                 .CreateSwapChainForComposition(&inner.queue, &desc, None)
                 .map_err(|e| GpuError::from_hresult("CreateSwapChainForComposition", e))?
@@ -210,7 +210,7 @@ impl SwapChainPresenter {
 
     fn acquire_backbuffers(&mut self) -> Result<(), GpuError> {
         self.release_backbuffers();
-        let device = self.gpu.inner.lock().unwrap().device.clone();
+        let device = self.gpu.inner.lock().device.clone();
         for i in 0..SWAP_CHAIN_BUFFER_COUNT {
             let buffer: ID3D12Resource = unsafe { self.swap_chain3.GetBuffer(i) }
                 .map_err(|e| GpuError::from_hresult("SwapChain::GetBuffer", e))?;

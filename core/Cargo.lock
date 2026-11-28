@@ -555,6 +555,7 @@ dependencies = [
 name = "inkstone-gpu"
 version = "1.0.1"
 dependencies = [
+ "parking_lot",
  "windows",
  "windows-core 0.61.2",
 ]
@@ -568,6 +569,7 @@ dependencies = [
  "image-webp",
  "lzfse_rust",
  "moxcms",
+ "parking_lot",
  "png",
  "serde",
  "serde_json",

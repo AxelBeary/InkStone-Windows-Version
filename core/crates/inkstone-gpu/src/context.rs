@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 
 use windows::core::Interface;
 use windows::Win32::Foundation::HANDLE;
@@ -989,7 +990,7 @@ impl GpuInner {
         let bufs = std::mem::take(&mut self.recording_buffers);
         let completed = self.completed_fence();
         let drained = {
-            let mut lc = lifecycle.lock().unwrap();
+            let mut lc = lifecycle.lock();
             if !refs.is_empty() {
                 lc.in_flight_textures.push_back((fence_val, refs));
             }
@@ -1353,7 +1354,8 @@ pub struct GpuContext {
 
 impl Drop for GpuContext {
     fn drop(&mut self) {
-        if let Ok(inner) = self.inner.lock() {
+        {
+            let inner = self.inner.lock();
             let last = inner.next_fence_value.load(Ordering::Relaxed).saturating_sub(1);
             let _ = inner.wait_for_fence(last);
         }
@@ -1581,7 +1583,6 @@ impl GpuContext {
         let used = self
             .lifecycle
             .lock()
-            .unwrap()
             .total_allocated_bytes
             .load(Ordering::Relaxed);
         used < budget && bytes <= budget - used
@@ -1595,7 +1596,7 @@ impl GpuContext {
 
     pub fn trim_pools(&self) {
         let _ = self.sync();
-        self.lifecycle.lock().unwrap().trim_pools();
+        self.lifecycle.lock().trim_pools();
     }
 
     pub fn create_texture(
@@ -1605,7 +1606,7 @@ impl GpuContext {
         format: TextureFormat,
         render_target: bool,
     ) -> Result<Arc<GpuTexture>, GpuError> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         GpuTexture::create(&inner.device, &self.lifecycle, width, height, format, render_target)
     }
 
@@ -1627,7 +1628,7 @@ impl GpuContext {
 
     pub fn wait_for_fence(&self, fence_value: u64) -> Result<(), GpuError> {
         let completed = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             inner.wait_for_fence(fence_value)?;
             inner.completed_fence()
         };
@@ -1637,7 +1638,7 @@ impl GpuContext {
 
     pub fn sync(&self) -> Result<(), GpuError> {
         let completed = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             let latest = inner.next_fence_value.load(Ordering::Relaxed).saturating_sub(1);
             inner.wait_for_fence(latest)?;
             inner.completed_fence()
@@ -1653,7 +1654,7 @@ impl GpuContext {
         row_pitch: usize,
     ) -> Result<(), GpuError> {
         let completed = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             inner.acquire_and_begin_list(&self.lifecycle)?;
             inner.recording_refs.push(dst.clone());
             inner.encode_upload(dst, bytes, row_pitch, &self.lifecycle)?;
@@ -1700,7 +1701,7 @@ impl GpuContext {
             return Err(GpuError::InvalidArg("Readback output slice too small".into()));
         }
 
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let region_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Alignment: 0,
@@ -1804,7 +1805,7 @@ impl GpuContext {
             return Ok(Vec::new());
         }
         let byte_size = (entries.len() * 32) as u64;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let uav_buffer = create_buffer_resource(
             &inner.device,
             byte_size,
@@ -1939,7 +1940,7 @@ impl GpuContext {
         let target = self.create_texture(size, size, TextureFormat::Rgba8Unorm, true)?;
         let rtv = target.rtv_cpu().expect("Render target missing RTV");
 
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.acquire_and_begin_list(&self.lifecycle)?;
         let draws = tiles.len() + usize::from(base.is_some());
         inner.ensure_ring_space((draws + 1) * 256, draws, &self.lifecycle)?;
@@ -2072,7 +2073,7 @@ impl GpuContext {
             }
         };
 
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.acquire_and_begin_list(&self.lifecycle)?;
         if let Some(batch) = pre_batch {
             self.encode_batch_commands(&mut inner, &batch)?;
@@ -2279,7 +2280,7 @@ impl GpuContext {
         if batch.commands.is_empty() {
             return Ok(0);
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.acquire_and_begin_list(&self.lifecycle)?;
         self.encode_batch_commands(&mut inner, &batch)?;
         inner.submit_open_list(&self.lifecycle)
@@ -2948,15 +2949,15 @@ impl GpuContext {
     }
 
     pub(crate) fn alloc_rtv_slot(&self) -> Result<crate::descriptors::CpuSlot, GpuError> {
-        self.lifecycle.lock().unwrap().rtv_cpu.alloc()
+        self.lifecycle.lock().rtv_cpu.alloc()
     }
 
     pub(crate) fn free_rtv_slot(&self, slot: crate::descriptors::CpuSlot) {
-        self.lifecycle.lock().unwrap().rtv_cpu.free(slot);
+        self.lifecycle.lock().rtv_cpu.free(slot);
     }
 
     pub(crate) fn is_fence_complete(&self, fence: u64) -> bool {
-        fence == 0 || self.inner.lock().unwrap().completed_fence() >= fence
+        fence == 0 || self.inner.lock().completed_fence() >= fence
     }
 
     pub(crate) fn wait_for_fence_unlocked_check(&self, fence: u64) -> Result<(), GpuError> {
@@ -2972,7 +2973,7 @@ impl GpuContext {
         height_px: u32,
         scene: &RenderScene<'_>,
     ) -> Result<u64, GpuError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.acquire_and_begin_list(&self.lifecycle)?;
         if let Some(batch) = pre_batch {
             self.encode_batch_commands(&mut inner, &batch)?;
@@ -3094,7 +3095,7 @@ mod tests {
         let ctx = GpuContext::new().unwrap();
         ctx.sync().unwrap();
         {
-            let mut inner = ctx.inner.lock().unwrap();
+            let mut inner = ctx.inner.lock();
             let device = inner.device.clone();
             inner.upload_ring = UploadRingBuffer::new(&device, 4096).unwrap();
             inner.srv_uav_ring = ShaderVisibleRingHeap::new(&device, 16).unwrap();

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
+use parking_lot::Mutex;
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -118,7 +119,7 @@ impl ResourceLifecycle {
     /// strictly *after* releasing the lifecycle mutex so `GpuTexture::drop` cannot re-enter it.
     pub fn reclaim_completed_unlocked(lifecycle: &Mutex<Self>, completed_fence: u64) {
         let drained = {
-            let mut lc = lifecycle.lock().unwrap();
+            let mut lc = lifecycle.lock();
             lc.drain_completed(completed_fence)
         };
         drop(drained);
@@ -232,7 +233,7 @@ impl GpuTexture {
             );
 
         if pool_eligible {
-            let mut lc = lifecycle_arc.lock().unwrap();
+            let mut lc = lifecycle_arc.lock();
             if let Some(pooled) = lc.pop_pooled_tile(format) {
                 return Ok(Arc::new(Self {
                     id: NEXT_TEXTURE_ID.fetch_add(1, Ordering::Relaxed),
@@ -306,7 +307,7 @@ impl GpuTexture {
         let resource = resource_opt
             .ok_or_else(|| GpuError::D3D12("CreateCommittedResource (texture) returned None".into(), -1))?;
 
-        let mut lc = lifecycle_arc.lock().unwrap();
+        let mut lc = lifecycle_arc.lock();
         let srv_slot = lc.cbv_srv_uav_cpu.alloc()?;
         let uav_slot = match lc.cbv_srv_uav_cpu.alloc() {
             Ok(s) => s,
@@ -418,7 +419,7 @@ impl GpuTexture {
         target: D3D12_RESOURCE_STATES,
         mark_uav_written: bool,
     ) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock();
         let res = self.resource();
         if st.state != target {
             let barriers = [D3D12_RESOURCE_BARRIER {
@@ -472,20 +473,18 @@ impl Drop for GpuTexture {
         let srv = self.srv.take();
         let uav = self.uav.take();
         let rtv = self.rtv.take();
-        let state = *self.state.lock().unwrap();
+        let state = *self.state.lock();
         if let Some(lc_arc) = self.lifecycle.upgrade() {
-            if let Ok(mut lc) = lc_arc.lock() {
-                lc.return_resource(
-                    self.format,
-                    self.pool_eligible,
-                    res,
-                    srv,
-                    uav,
-                    rtv,
-                    state,
-                    self.allocated_bytes,
-                );
-            }
+            lc_arc.lock().return_resource(
+                self.format,
+                self.pool_eligible,
+                res,
+                srv,
+                uav,
+                rtv,
+                state,
+                self.allocated_bytes,
+            );
         }
     }
 }

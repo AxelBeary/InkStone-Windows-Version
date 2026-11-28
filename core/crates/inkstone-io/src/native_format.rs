@@ -19,7 +19,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
+use parking_lot::{Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use lzfse_rust::{LzfseDecoder, LzfseEncoder};
@@ -869,9 +870,9 @@ impl SnapshotSaver {
         let (lock, cv) = &*shared;
         loop {
             let job = {
-                let mut state = lock.lock().unwrap();
+                let mut state = lock.lock();
                 while state.pending.is_none() && !state.shutdown {
-                    state = cv.wait(state).unwrap();
+                    cv.wait(&mut state);
                 }
                 if state.shutdown && state.pending.is_none() {
                     return;
@@ -880,10 +881,12 @@ impl SnapshotSaver {
                 state.pending.take().unwrap()
             };
 
-            let result = write_inkstone(&job.doc, &job.path);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                write_inkstone(&job.doc, &job.path)
+            })).unwrap_or_else(|_| Err(IoError::Io(std::io::Error::other("Snapshot writer panicked"))));
 
             {
-                let mut state = lock.lock().unwrap();
+                let mut state = lock.lock();
                 match &result {
                     Ok(()) => {
                         if state.latest_generation == job.generation {
@@ -899,7 +902,8 @@ impl SnapshotSaver {
             }
 
             if let Some(cb) = job.callback {
-                cb(result);
+                // A client callback must not strand subsequent flushes on a dead worker.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(result)));
             }
         }
     }
@@ -913,7 +917,7 @@ impl SnapshotSaver {
         callback: Option<SaveCallback>,
     ) -> u64 {
         let (lock, cv) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock();
         state.latest_generation += 1;
         let gen = state.latest_generation;
         let replaced = state.pending.replace(PendingSave {
@@ -922,17 +926,18 @@ impl SnapshotSaver {
             generation: gen,
             callback,
         });
-        drop(replaced);
         cv.notify_all();
+        drop(state);
+        drop(replaced);
         gen
     }
 
     /// Blocks until all active and pending snapshot saves have completed.
     pub fn flush(&self) -> IoResult<()> {
         let (lock, cv) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock();
         while state.active || state.pending.is_some() {
-            state = cv.wait(state).unwrap();
+            cv.wait(&mut state);
         }
         if let Some(err) = state.last_error.take() {
             return Err(IoError::Io(std::io::Error::other(err)));
@@ -951,7 +956,7 @@ impl Drop for SnapshotSaver {
     fn drop(&mut self) {
         {
             let (lock, cv) = &*self.shared;
-            let mut state = lock.lock().unwrap();
+            let mut state = lock.lock();
             state.shutdown = true;
             cv.notify_all();
         }
