@@ -29,7 +29,8 @@ public sealed partial class StudioView
             _nativeUiPenBindings = bindings;
 
             _nativeUiPen = new NativeUiPenSurface(owner, (FrameworkElement)owner.Content, bindings,
-                ReportNativeUiPenFailure, () => Visibility == Visibility.Visible, menuBar);
+                ReportNativeUiPenFailure, visibilityGate: this, menuBar: menuBar,
+                passThrough: Canvas, passThroughHole: BottomToolBar);
             foreach (var floating in _floatingWindows.Values)
                 floating.SetNativeUiPen(bindings, ReportNativeUiPenFailure);
         }

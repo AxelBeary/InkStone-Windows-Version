@@ -8,8 +8,13 @@ public sealed partial class BrushStudioPanel
 {
     internal void BindNativePen(NativeUiPenBindings bindings) => bindings.RegisterDrag(DialHost, start =>
     {
+        if (!DialCanvas.IsLoaded) return null;
         DialHost.Focus(FocusState.Pointer);
-        void Move(Point point) => UpdateDialAngle(NativeUiPenActions.ToLocal(DialCanvas, point));
+        void Move(Point point)
+        {
+            if (NativeUiPenActions.TryToLocal(DialCanvas, point, out var local))
+                UpdateDialAngle(local);
+        }
         Move(start);
         return new NativeUiPenActions.Gesture(Move, point => { if (point.HasValue) Move(point.Value); });
     });

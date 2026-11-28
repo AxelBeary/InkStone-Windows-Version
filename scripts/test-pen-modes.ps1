@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+﻿#Requires -Version 7.4
 <#
 .SYNOPSIS
     Verify that each pen receiver can take over the same drawing and undo history.
@@ -10,9 +10,10 @@ param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly, [switch]$Men
 $ErrorActionPreference = 'Stop'
 if (![Environment]::Is64BitProcess) { throw 'Run in x64 PowerShell.' }
 $exe = (Resolve-Path -LiteralPath $ExePath).Path
-$desktop = Get-ChildItem "$env:ProgramFiles/dotnet/shared/Microsoft.WindowsDesktop.App" -Directory |
-    Where-Object { ([Version]$_.Name).Major -eq [Environment]::Version.Major } |
-    Sort-Object { [Version]$_.Name } -Descending | Select-Object -First 1
+$desktops = Get-ChildItem "$env:ProgramFiles/dotnet/shared/Microsoft.WindowsDesktop.App" -Directory |
+    Sort-Object { [Version]$_.Name } -Descending
+$desktop = $desktops | Where-Object { ([Version]$_.Name).Major -eq [Environment]::Version.Major } | Select-Object -First 1
+if (!$desktop) { $desktop = $desktops | Where-Object { ([Version]$_.Name).Major -le [Environment]::Version.Major } | Select-Object -First 1 }
 foreach ($assembly in 'WindowsBase','UIAutomationTypes','UIAutomationClient') {
     Add-Type -Path (Join-Path $desktop.FullName "$assembly.dll")
 }
