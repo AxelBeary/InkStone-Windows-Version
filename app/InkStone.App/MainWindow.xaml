@@ -356,6 +356,8 @@
 
                     <MenuBarItem Title="帮助">
                         <MenuFlyoutItem Text="键盘快捷键…" Click="MenuShortcuts_Click" />
+                        <MenuFlyoutItem x:Name="PenCompatibilityItem" Text="启动兼容模式" Click="MenuPenCompatibility_Click"
+                            AutomationProperties.AutomationId="MenuPenCompatibility" />
                         <MenuFlyoutItem Text="关于砚绘 InkStone" Click="MenuAbout_Click"
                             AutomationProperties.AutomationId="MenuAbout" />
                     </MenuBarItem>

@@ -145,6 +145,7 @@ public sealed unsafe partial class InkStoneSession
                 _documentGeneration++; // Discard older snapshots still being compressed.
                 if (_checkpointPath != null && InkStoneNative.inkstone_doc_get_info(candidate, out var restored) == InkStatus.Ok)
                     _checkpointRevision = restored.Revision;
+                if (_backgroundUndo) InkStoneNative.inkstone_engine_background_undo(candidate, 1);
                 lock (_engineLifetime) _engine = candidate;
                 candidate = 0;
                 _recovering = false;

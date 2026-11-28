@@ -2,6 +2,7 @@
 //! viewport presentation, thumbnails, brush preview, undo/redo, and diagnostics.
 //! Ported from `Engine.swift`, `BrushPreview.swift`, `DocumentPreview.swift`, `LayerThumbnail.swift`, and `Canvas.swift`.
 
+mod background_undo;
 pub mod layers;
 mod prediction;
 pub mod transform;
@@ -10,6 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use self::background_undo::BackgroundUndo;
 use self::prediction::PredictionScratch;
 use uuid::Uuid;
 
@@ -182,6 +184,7 @@ pub struct Engine<G: GpuBackend> {
     pub undo_store: UndoArchiveStore,
     pub hot_undo_limit: usize,
     draining_undo_history: bool,
+    background_undo: Option<BackgroundUndo>,
     pub(crate) blend_preview: Option<(Uuid, Blend)>,
     opacity_backdrop: Option<OpacityBackdrop<G::Texture>>,
     opacity_drag_before: Option<(Uuid, Snapshot<G::Texture>)>,
@@ -256,6 +259,7 @@ impl<G: GpuBackend> Engine<G> {
             undo_store: UndoArchiveStore::default(),
             hot_undo_limit: HOT_UNDO_BUDGET_BYTES,
             draining_undo_history: false,
+            background_undo: None,
             blend_preview: None,
             opacity_backdrop: None,
             opacity_drag_before: None,
@@ -637,31 +641,31 @@ impl<G: GpuBackend> Engine<G> {
     /// Spills older hot undo/redo entries losslessly to temp disk whenever hot RAM exceeds budget,
     /// keeping the nearest entry on each side hot as the adjacent anchor.
     pub fn trim_undo_memory(&mut self, under_pressure: bool) -> InkResult<()> {
+        if self.background_undo.is_some() {
+            return self.trim_background_undo(under_pressure);
+        }
+        self.trim_undo_synchronously(under_pressure)
+    }
+
+    // A cold snapshot is relative to its immediately adjacent, still-hot anchor.
+    fn archive_candidate(&self) -> Option<(bool, usize)> {
+        for (in_past, stack) in [(true, &self.past), (false, &self.future)] {
+            if let Some(index) = stack.windows(2).position(|pair| {
+                pair[0].hot_snapshot().is_some() && pair[1].hot_snapshot().is_some()
+            }) {
+                return Some((in_past, index));
+            }
+        }
+        None
+    }
+
+    fn trim_undo_synchronously(&mut self, under_pressure: bool) -> InkResult<()> {
         let limit = self.hot_undo_limit;
         if under_pressure {
             self.draining_undo_history = true;
         }
         while self.draining_undo_history || self.hot_undo_cost() > limit {
-            let mut candidate: Option<(bool, usize)> = None;
-            for i in 0..self.past.len().saturating_sub(1) {
-                if self.past[i].hot_snapshot().is_some()
-                    && self.past[i + 1].hot_snapshot().is_some()
-                {
-                    candidate = Some((true, i));
-                    break;
-                }
-            }
-            if candidate.is_none() {
-                for i in 0..self.future.len().saturating_sub(1) {
-                    if self.future[i].hot_snapshot().is_some()
-                        && self.future[i + 1].hot_snapshot().is_some()
-                    {
-                        candidate = Some((false, i));
-                        break;
-                    }
-                }
-            }
-            let Some((in_past, idx)) = candidate else {
+            let Some((in_past, idx)) = self.archive_candidate() else {
                 self.draining_undo_history = false;
                 break;
             };

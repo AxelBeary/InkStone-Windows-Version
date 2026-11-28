@@ -10,6 +10,7 @@ using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
 using InkStone.App.Models;
+using InkStone.App.Controls.Input;
 using InkStone.App.Native;
 
 namespace InkStone.App.Controls;
@@ -170,6 +171,7 @@ public sealed partial class CanvasControl : UserControl
     {
         if (_isWindowActive && !active) InvalidatePenEvents();
         _isWindowActive = active;
+        UpdatePenBounds();
         if (!active)
         {
             _touchpadRotation?.Reset();
@@ -231,7 +233,7 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnDeviceLost()
     {
-        StopIndependentPenInput();
+        SuspendPenInput();
         _isPanelAttached = false;
         StopFrameCallbacks();
         CancelActiveGesture();
@@ -273,7 +275,7 @@ public sealed partial class CanvasControl : UserControl
         nint window = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
         var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(SurfacePanel);
         _compositionTouchpad ??= new CompositionTouchpad(visual, ApplyTouchpadNavigation);
-        _touchpadRotation ??= new TouchpadRotation(window, IsOverCanvas, RotateBy);
+        _touchpadRotation ??= new TouchpadRotation(window, IsOverCanvas, RotateBy, IsPenInputWindow);
     }
 
     private void ApplyTouchpadNavigation(Point before, Point after, double scale, double rotation)
@@ -297,7 +299,7 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        StopIndependentPenInput();
+        SuspendPenInput();
         ClearPointerHover();
         CancelActiveGesture();
         _touchpadRotation?.Dispose();
@@ -337,6 +339,7 @@ public sealed partial class CanvasControl : UserControl
             if (st == InkStatus.Ok)
             {
                 _isPanelAttached = true;
+                UpdatePenBounds();
                 QueueViewportUpdate();
             }
         }
@@ -375,7 +378,7 @@ public sealed partial class CanvasControl : UserControl
             var session = viewModel.Session;
             if (session.IsPresentDirty() && session.RenderIfDirty(out bool presented) == InkStatus.Ok)
             {
-                if (presented && !_penStartRequested) StartIndependentPenInput();
+                if (presented) OnPenFramePresented();
                 if (session.IsPresentDirty()) return; // DXGI is busy; retry on the next composition tick.
             }
             if (_viewportUpdatePending) return;
@@ -678,19 +681,23 @@ public sealed partial class CanvasControl : UserControl
         return InkMaskOp.Replace;
     }
 
-    private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerEntered(new CanvasPointerEvent(SurfacePanel, e));
+    private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerEntered(new CanvasPointerEvent(SurfacePanel, e));
+    }
 
     private void HandlePointerEntered(CanvasPointerEvent e)
     {
         var point = e.Current;
-        UpdatePointerHover(point);
+        UpdatePointerHover(point, hoverOnly: true);
         if (_gesture == GestureState.Idle) UpdateHoverTipDirection();
         RefreshCursorOverlay();
     }
 
-    private void OnSurfacePointerPressed(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerPressed(new CanvasPointerEvent(SurfacePanel, e));
+    private void OnSurfacePointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerPressed(new CanvasPointerEvent(SurfacePanel, e));
+    }
 
     private void HandlePointerPressed(CanvasPointerEvent e)
     {
@@ -925,15 +932,17 @@ public sealed partial class CanvasControl : UserControl
             SetZoom(_zoom * Math.Pow(2.0, deltaY / 120.0), _pressView);
     }
 
-    private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerMoved(new CanvasPointerEvent(SurfacePanel, e));
+    private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerMoved(new CanvasPointerEvent(SurfacePanel, e));
+    }
 
     private void HandlePointerMoved(CanvasPointerEvent e)
     {
         if (_viewModel == null) return;
         var pt = e.Current;
         Point view = pt.Position;
-        UpdatePointerHover(pt);
+        UpdatePointerHover(pt, hoverOnly: true);
 
         if (_gesture == GestureState.Idle || _activePointerId != pt.PointerId)
         {
@@ -1017,8 +1026,10 @@ public sealed partial class CanvasControl : UserControl
         e.MarkHandled();
     }
 
-    private void OnSurfacePointerReleased(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerReleased(new CanvasPointerEvent(SurfacePanel, e));
+    private void OnSurfacePointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerReleased(new CanvasPointerEvent(SurfacePanel, e));
+    }
 
     private void HandlePointerReleased(CanvasPointerEvent e)
     {
@@ -1126,11 +1137,13 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnSurfacePointerCanceled(object sender, PointerRoutedEventArgs e)
     {
+        if (!UseRoutedPointer(e)) return;
         if (_hoverPoint?.PointerId == e.Pointer.PointerId) ClearPointerHover();
         if (_activePointerId == e.Pointer.PointerId) CancelActiveGesture();
     }
     private void OnSurfacePointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        if (!UseRoutedPointer(e)) return;
         if (_activePointerId != e.Pointer.PointerId) return;
         if (_hoverPoint?.PointerId == e.Pointer.PointerId) ClearPointerHover();
         CancelActiveGesture();
@@ -1138,7 +1151,7 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnSurfacePointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (_hoverPoint?.PointerId == e.Pointer.PointerId) ClearPointerHover();
+        if (UseRoutedPointer(e)) HandlePointerExited(CanvasPoint.Read(e.GetCurrentPoint(SurfacePanel)));
     }
 
     private void OnSurfacePointerWheelChanged(object sender, PointerRoutedEventArgs e)
@@ -1147,19 +1160,24 @@ public sealed partial class CanvasControl : UserControl
         UpdatePointerHover(CanvasPoint.Read(pt));
         if (_gesture == GestureState.Idle) UpdateHoverTipDirection();
         RefreshCursorOverlay();
-        int delta = pt.Properties.MouseWheelDelta;
-        if (delta == 0) return;
+        if (ApplyWheel(pt.Position, pt.Properties.MouseWheelDelta, pt.Properties.IsHorizontalMouseWheel))
+            e.Handled = true;
+    }
+
+    private bool ApplyWheel(Point position, int delta, bool horizontal)
+    {
+        if (delta == 0) return false;
 
         bool ctrl = IsKeyDown(VirtualKey.Control);
         bool alt = IsKeyDown(VirtualKey.Menu);
         bool shift = IsKeyDown(VirtualKey.Shift);
 
-        if (ctrl || alt || !pt.Properties.IsHorizontalMouseWheel)
+        if (ctrl || alt || !horizontal)
         {
             if (ctrl || alt)
             {
                 double factor = Math.Exp(Math.Clamp(delta / 120.0 * 0.16, -0.7, 0.7));
-                SetZoom(_zoom * factor, pt.Position);
+                SetZoom(_zoom * factor, position);
             }
             else if (shift)
             {
@@ -1171,10 +1189,11 @@ public sealed partial class CanvasControl : UserControl
             {
                 // Standard wheel zooms smoothly in painting mode (Photoshop/Clip Studio/InkStone desktop feel)
                 double factor = Math.Exp(Math.Clamp(delta / 120.0 * 0.14, -0.7, 0.7));
-                SetZoom(_zoom * factor, pt.Position);
+                SetZoom(_zoom * factor, position);
             }
-            e.Handled = true;
+            return true;
         }
+        return false;
     }
 
     private void OnManipulationDelta(object sender, ManipulationDeltaRoutedEventArgs e)
@@ -1521,7 +1540,7 @@ public sealed partial class CanvasControl : UserControl
         }
     }
 
-    private void UpdatePointerHover(CanvasPoint point)
+    private void UpdatePointerHover(CanvasPoint point, bool hoverOnly = false)
     {
         if (point.PointerDeviceType == PointerDeviceType.Touch && _activePointerId is { } activeId && activeId != point.PointerId)
             return;
@@ -1533,9 +1552,16 @@ public sealed partial class CanvasControl : UserControl
             return;
         }
 
+        // Windows can hand the pen's stationary position to the mouse on proximity loss.
+        if (hoverOnly && point.PointerDeviceType == PointerDeviceType.Mouse &&
+            _hoverPoint is { PointerDeviceType: PointerDeviceType.Pen } pen &&
+            Math.Abs(p.X - pen.Position.X) * SurfacePanel.CompositionScaleX <= 1.0 &&
+            Math.Abs(p.Y - pen.Position.Y) * SurfacePanel.CompositionScaleY <= 1.0)
+            return;
+
         // Capture routes moves over sibling controls to SurfacePanel. Use the real hit target for the pen tip.
         if (point.PointerDeviceType == PointerDeviceType.Pen && _activePointerId == point.PointerId &&
-            !IsSurfaceAtPoint(SurfacePanel.TransformToVisual(null).TransformPoint(p)))
+            !IsSurfaceAtViewPoint(p))
         {
             ClearPointerHover();
             return;
@@ -1543,6 +1569,34 @@ public sealed partial class CanvasControl : UserControl
 
         _hoverPoint = point;
     }
+
+    private void HandlePointerExited(CanvasPoint point)
+    {
+        if (_hoverPoint is not { } hover) return;
+        if (hover.PointerId != point.PointerId || hover.PointerDeviceType != point.PointerDeviceType)
+        {
+            // The first mouse movement after a lift can jump straight into neighboring UI.
+            if (hover is { PointerDeviceType: PointerDeviceType.Pen, IsInRange: false } &&
+                point.PointerDeviceType == PointerDeviceType.Mouse && !IsSurfaceAtViewPoint(point.Position))
+                ClearPointerHover();
+            return;
+        }
+
+        if (point is { PointerDeviceType: PointerDeviceType.Pen, IsInRange: false, IsCanceled: false } &&
+            _gesture == GestureState.Idle && _isPenCursorSuppressed &&
+            IsSurfaceAtViewPoint(point.Position) && IsSurfaceAtViewPoint(hover.Position))
+        {
+            // Keep the outline at the last pen position while there is no live hover.
+            _hoverPoint = hover with { IsInRange = false };
+            UpdateHoverTipDirection();
+            return;
+        }
+
+        ClearPointerHover();
+    }
+
+    private bool IsSurfaceAtViewPoint(Point position) =>
+        IsSurfaceAtPoint(SurfacePanel.TransformToVisual(null).TransformPoint(position));
 
     private bool IsSurfaceAtPoint(Point position) =>
         XamlRoot is { Content: { } content } root &&
@@ -1554,7 +1608,7 @@ public sealed partial class CanvasControl : UserControl
         if (_viewModel == null) return;
         var profile = _viewModel.BrushProfile;
         float? direction = null;
-        if (_hoverPoint is { PointerDeviceType: PointerDeviceType.Pen } point && !point.IsEraser &&
+        if (_hoverPoint is { PointerDeviceType: PointerDeviceType.Pen, IsInRange: true } point && !point.IsEraser &&
             _viewModel.ActiveTool == InkTool.Brush && profile.IsFollowDirection && IsDocPointInBounds(ViewToDoc(point.Position)))
         {
             var (tiltX, tiltY) = DocumentTilt(point);
@@ -1574,7 +1628,7 @@ public sealed partial class CanvasControl : UserControl
     {
         if (_isPenCursorSuppressed == suppressed) return;
         ProtectedCursor = suppressed ? TransparentPenCursor.Value : null;
-        _penInput?.SetCursorSuppressed(suppressed);
+        UpdatePenSourceCursor(suppressed);
         _isPenCursorSuppressed = suppressed;
     }
 
@@ -1594,6 +1648,12 @@ public sealed partial class CanvasControl : UserControl
 
         Point p = point.Position;
         bool isPen = point.PointerDeviceType == PointerDeviceType.Pen;
+        if (isPen && !point.IsInRange && !IsSurfaceAtViewPoint(p))
+        {
+            ClearPointerHover();
+            return;
+        }
+
         bool painting = _gesture == GestureState.Paint && _activePointerId == point.PointerId;
         InkTool tool = painting ? _strokeTool : viewModel.ActiveTool;
         // The pen replaces the system cursor across the work area, including the canvas matte.

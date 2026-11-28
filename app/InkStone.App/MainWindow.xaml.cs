@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Input;
 using Microsoft.UI.System;
@@ -25,6 +26,8 @@ public sealed partial class MainWindow : Window
 {
     public StudioViewModel ViewModel { get; }
     private readonly ThemeSettings _themeSettings;
+    private readonly SemaphoreSlim _penModeChange = new(1);
+    private bool _windowClosed;
     private bool _isFullscreen;
     private ReferenceImageWindow? _referenceImage;
 
@@ -67,6 +70,13 @@ public sealed partial class MainWindow : Window
         ViewModel.RefreshTemplates(screenW, screenH);
 
         Studio.Initialize(ViewModel, this);
+        Studio.CanvasControl.NativePenFailed += async reason =>
+        {
+            await ApplyPenCompatibilityAsync(false, save: true);
+            if (!_windowClosed && !Studio.CanvasControl.PenCompatibilityEnabled)
+                Studio.CanvasControl.ShowToast("原生笔输入不可用，已恢复默认模式。" + reason);
+        };
+        WindowRootGrid.Loaded += RestorePenCompatibility;
         Studio.ReferenceImageRequested += ShowReferenceImage;
         Gallery.ViewModel = ViewModel;
 
@@ -104,6 +114,8 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, args) => args.Cancel = !ViewModel.SaveDocumentSilent();
         Closed += (_, _) =>
         {
+            _windowClosed = true;
+            Studio.CanvasControl.ClosePenInput();
             _referenceImage?.Close();
             _themeSettings.Changed -= OnSystemThemeChanged;
             Studio.CloseAllFloatingPanels();
@@ -817,6 +829,107 @@ public sealed partial class MainWindow : Window
     }
 
     private void MenuShortcuts_Click(object sender, RoutedEventArgs e) => ViewModel.RequestShortcutsDialog();
+
+    private static string CompatibilityPreference => Path.Combine(GalleryVault.DefaultDataRoot, "pen-compatibility.enabled");
+
+    private async void RestorePenCompatibility(object sender, RoutedEventArgs e)
+    {
+        WindowRootGrid.Loaded -= RestorePenCompatibility;
+        if (File.Exists(CompatibilityPreference))
+            await ApplyPenCompatibilityAsync(true, save: false);
+    }
+
+    private async void MenuPenCompatibility_Click(object sender, RoutedEventArgs e)
+    {
+        if (!PenCompatibilityItem.IsEnabled) return;
+        bool enable = !Studio.CanvasControl.PenCompatibilityEnabled;
+        PenCompatibilityItem.IsEnabled = false;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = WindowRootGrid.XamlRoot,
+                Title = enable ? "启动兼容模式？" : "关闭兼容模式？",
+                Content = enable
+                    ? "如果数位笔落笔后要等一下才出墨，可以改用 Windows 原生笔输入。此设置立即生效，并在下次启动时保留。"
+                    : "画布将恢复默认的笔输入方式。",
+                PrimaryButtonText = enable ? "启动" : "关闭",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                await ApplyPenCompatibilityAsync(enable, save: true);
+        }
+        finally { if (!_windowClosed) PenCompatibilityItem.IsEnabled = true; }
+    }
+
+    private async Task ApplyPenCompatibilityAsync(bool enable, bool save)
+    {
+        await _penModeChange.WaitAsync();
+        try
+        {
+            if (!_windowClosed) await SwitchPenModeAsync(enable, save);
+        }
+        finally { _penModeChange.Release(); }
+    }
+
+    private async Task SwitchPenModeAsync(bool enable, bool save)
+    {
+        PenCompatibilityItem.IsEnabled = false;
+        bool previous = Studio.CanvasControl.PenCompatibilityEnabled;
+        try
+        {
+            await Studio.SetPenCompatibilityAsync(enable, this);
+            if (_windowClosed) return;
+            ViewModel.Session.SetBackgroundUndo(enable);
+            if (save)
+            {
+                try
+                {
+                    if (enable)
+                    {
+                        Directory.CreateDirectory(GalleryVault.DefaultDataRoot);
+                        File.WriteAllText(CompatibilityPreference, "1");
+                    }
+                    else File.Delete(CompatibilityPreference);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Studio.CanvasControl.ShowToast("模式已切换，但无法保存下次启动的设置。");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_windowClosed)
+            {
+                try { await Studio.SetPenCompatibilityAsync(previous, this); }
+                catch (Exception restoreError)
+                {
+                    // Native setup falls back to WinUI on failure. Match the archive
+                    // policy to the receiver that actually survived the rollback.
+                    if (_windowClosed) return;
+                    try { ViewModel.Session.SetBackgroundUndo(Studio.CanvasControl.PenCompatibilityEnabled); }
+                    catch (Exception archiveError)
+                    {
+                        Studio.CanvasControl.ShowToast("恢复撤销归档时失败：" + archiveError.Message);
+                        return;
+                    }
+                    Studio.CanvasControl.ShowToast("恢复笔输入时失败：" + restoreError.Message);
+                    return;
+                }
+                if (!_windowClosed) Studio.CanvasControl.ShowToast("无法切换兼容模式：" + ex.Message);
+            }
+        }
+        finally
+        {
+            if (!_windowClosed)
+            {
+                PenCompatibilityItem.Text = Studio.CanvasControl.PenCompatibilityEnabled ? "关闭兼容模式" : "启动兼容模式";
+                PenCompatibilityItem.IsEnabled = true;
+            }
+        }
+    }
 
     private async void MenuAbout_Click(object sender, RoutedEventArgs e)
     {

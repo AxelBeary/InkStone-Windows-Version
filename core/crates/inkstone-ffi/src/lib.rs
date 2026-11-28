@@ -134,6 +134,22 @@ pub unsafe extern "C" fn inkstone_engine_get_gpu_info(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn inkstone_engine_background_undo(engine: *mut InkEngine, enabled: InkBool) -> InkStatus {
+    ffi_guard(|| {
+        let engine = engine.as_ref().ok_or_else(|| InkError::NullPointer("engine".into()))?;
+        engine.inner.lock().set_background_undo(enabled != 0)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_engine_poll_background_undo(engine: *mut InkEngine) -> InkStatus {
+    ffi_guard(|| {
+        let engine = engine.as_ref().ok_or_else(|| InkError::NullPointer("engine".into()))?;
+        engine.inner.lock().poll_background_undo()
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn inkstone_engine_trim_memory(
     engine: *mut InkEngine,
     under_pressure: InkBool,

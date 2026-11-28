@@ -80,6 +80,12 @@ public static unsafe partial class InkStoneNative
     internal static partial InkStatus inkstone_doc_restore_recovery(nint engine, string path);
 
     [LibraryImport(DllName)]
+    internal static partial InkStatus inkstone_engine_background_undo(nint engine, byte enabled);
+
+    [LibraryImport(DllName)]
+    internal static partial InkStatus inkstone_engine_poll_background_undo(nint engine);
+
+    [LibraryImport(DllName)]
     public static partial InkStatus inkstone_engine_trim_memory(nint engine, byte underPressure);
 
     [LibraryImport(DllName)]

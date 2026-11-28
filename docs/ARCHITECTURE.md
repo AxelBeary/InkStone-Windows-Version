@@ -166,6 +166,14 @@ On `SwapChainPanel.SizeChanged` or `CompositionScaleChanged`:
 
 ---
 
+### Pen input modes
+
+`CanvasControl.PenInput.cs` owns the lifetime of the two receivers. The default receiver in `Controls/Input/WinUiPenInput.cs` reads WinUI events on its dispatcher. The compatibility receiver in `Controls/Input/NativePenSurface*.cs` owns its Win32 window, pointer history and touch handling. The coordinator drains the old WinUI dispatcher before creating the native window and destroys that window before restoring WinUI. Only the active receiver can start a pen stroke.
+
+Both receivers deliver samples to the same brush tools, document and D3D12 presenter. A mode switch keeps the same undo and redo stacks. Normal mode archives synchronously. Compatibility mode owns the optional worker in `engine/background_undo.rs` and can use the same synchronous drain under memory pressure. Disabling compatibility joins the worker. Polling a disabled worker leaves the policy unchanged.
+
+`scripts/test.ps1 -VerifyOnly` checks receiver dependencies and runs the engine history tests. On an interactive Windows desktop, run `scripts/test-pen-modes.ps1 -ExePath <InkStone.App.exe>` to exercise real window ownership, pen delivery and undo across mode switches.
+
 ## 5. Native Storage & Persistence (`inkstone-io`)
 
 - **`.inkstone` v1 / v2 / v3** binary parity with macOS `NativePaintingFile.swift`:

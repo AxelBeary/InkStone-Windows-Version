@@ -730,6 +730,7 @@ pub enum HistoryContents<T: Clone> {
 }
 
 pub struct HistoryEntry<T: Clone> {
+    pub(crate) archive_ticket: u64,
     pub contents: HistoryContents<T>,
     pub cost: usize,
     pub label: String,
@@ -738,6 +739,7 @@ pub struct HistoryEntry<T: Clone> {
 impl<T: Clone> HistoryEntry<T> {
     pub fn hot(snapshot: Snapshot<T>, cost: usize, label: impl Into<String>) -> Self {
         Self {
+            archive_ticket: 0,
             contents: HistoryContents::Hot(snapshot),
             cost,
             label: label.into(),

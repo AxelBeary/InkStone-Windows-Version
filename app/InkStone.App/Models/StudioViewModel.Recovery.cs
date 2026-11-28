@@ -19,6 +19,7 @@ public sealed partial class StudioViewModel
         _recoveryTimer.Tick += (_, _) =>
         {
             if (GalleryOperationPending || _checkpointTask?.IsCompleted == false) return;
+            Session.PollBackgroundUndo();
             if (Session.RecoverDevice())
             {
                 Session.SetTool(ActiveTool);

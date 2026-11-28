@@ -993,6 +993,64 @@ fn sparse_selection_and_d3d12_free_transform() {
 // ============================================================================
 
 #[test]
+fn compatibility_background_archive_survives_undo_branch_and_mode_change() {
+    let gpu = SoftwareGpu::new();
+    let mut eng = Engine::new_with_spec(gpu, 64, 64, 300, CanvasColorSpace::SRgb, false).unwrap();
+    let directory = temp_dir("undo_background");
+    eng.undo_store = UndoArchiveStore::with_budget(16 * 1024 * 1024, directory.clone());
+    eng.hot_undo_limit = 1024;
+    eng.set_background_undo(true).unwrap();
+    for red in [0.2, 0.4, 0.6] {
+        eng.fill_pixels(InkColor::new(red, 0.0, 0.0)).unwrap();
+    }
+    eng.undo().unwrap();
+    eng.undo().unwrap();
+    eng.fill_pixels(InkColor::new(0.8, 0.0, 0.0)).unwrap();
+    assert!(eng.future.is_empty());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !eng.past[0].is_cold() {
+        assert!(std::time::Instant::now() < deadline, "archive did not finish");
+        eng.poll_background_undo().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    eng.set_background_undo(false).unwrap();
+    eng.undo().unwrap();
+    assert_eq!(pixel_at(&eng.read_merged_pixels().unwrap(), 64, 32, 32)[0], 51);
+    eng.undo().unwrap();
+    assert_eq!(pixel_at(&eng.read_merged_pixels().unwrap(), 64, 32, 32)[3], 0);
+    eng.redo().unwrap();
+    eng.redo().unwrap();
+    assert_eq!(pixel_at(&eng.read_merged_pixels().unwrap(), 64, 32, 32)[0], 204);
+    let budget = eng.undo_store.budget.clone();
+    drop(eng);
+    assert_eq!(budget.used_bytes(), 0);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn disabled_background_poll_leaves_normal_history_alone() {
+    let gpu = SoftwareGpu::new();
+    let mut eng = Engine::new_with_spec(gpu, 64, 64, 300, CanvasColorSpace::SRgb, false).unwrap();
+    for enable_first in [false, true] {
+        if enable_first {
+            eng.set_background_undo(true).unwrap();
+            eng.set_background_undo(false).unwrap();
+        }
+        eng.hot_undo_limit = usize::MAX;
+        for red in [0.2, 0.4, 0.6] {
+            eng.fill_pixels(InkColor::new(red, 0.0, 0.0)).unwrap();
+        }
+        let start = eng.past.len() - 3;
+        eng.hot_undo_limit = 1024;
+        eng.poll_background_undo().unwrap();
+        assert!(eng.past[start..].iter().all(|entry| !entry.is_cold()));
+        eng.trim_undo_memory(false).unwrap();
+        assert!(eng.past[start].is_cold());
+        assert!(!eng.past.last().unwrap().is_cold());
+    }
+}
+
+#[test]
 fn undo_archive_72_steps_with_lossless_disk_spill_and_cleanup() {
     let spill_dir = temp_dir("undo_spill");
     let gpu = SoftwareGpu::new();
