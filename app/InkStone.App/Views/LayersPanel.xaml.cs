@@ -23,7 +23,10 @@ public sealed partial class LayersPanel : UserControl
 {
     private const string LayerDragFormatKey = "InkStoneLayerId";
 
-    private sealed record LayerRow(LayerItemViewModel Layer, Grid Element, Image? PaintImage, Image? MaskImage);
+    private sealed record LayerRow(LayerItemViewModel Layer, Grid Element, Image? PaintImage, Image? MaskImage,
+        Border PaintThumbnail, Border? MaskThumbnail);
+
+    partial void BindNativePenRow(LayerRow row);
 
     private sealed class Thumbnail(Guid version, WriteableBitmap? bitmap)
     {
@@ -239,6 +242,7 @@ public sealed partial class LayersPanel : UserControl
     {
         Image? paintImage = null;
         Image? maskImage = null;
+        Border? maskBorder = null;
         var rowGrid = new Grid
         {
             Height = 40,
@@ -343,18 +347,7 @@ public sealed partial class LayersPanel : UserControl
 
             thumbHost.PointerPressed += (_, args) =>
             {
-                if (_viewModel == null) return;
-                bool ctrl = IsKeyDown(VirtualKey.Control);
-                bool shift = IsKeyDown(VirtualKey.Shift);
-                if (ctrl)
-                {
-                    _viewModel.SelectLayerAlpha(layer.Id, shift ? InkMaskOp.Add : InkMaskOp.Replace);
-                    args.Handled = true;
-                }
-                else
-                {
-                    _viewModel.SetActiveLayer(layer.Id, editMask: false);
-                }
+                if (SelectLayerThumbnail(layer.Id)) args.Handled = true;
             };
         }
         Grid.SetColumn(thumbHost, 2);
@@ -377,7 +370,7 @@ public sealed partial class LayersPanel : UserControl
                 });
             }
 
-            var maskBorder = new Border
+            maskBorder = new Border
             {
                 Width = 34,
                 Height = 30,
@@ -395,26 +388,8 @@ public sealed partial class LayersPanel : UserControl
             maskBorder.PointerPressed += (_, args) =>
             {
                 if (_viewModel == null) return;
-                bool ctrl = IsKeyDown(VirtualKey.Control);
-                bool alt = IsKeyDown(VirtualKey.Menu);
-                bool shift = IsKeyDown(VirtualKey.Shift);
-
-                if (ctrl)
-                {
-                    var op = (shift && alt) ? InkMaskOp.Intersect
-                        : alt ? InkMaskOp.Subtract
-                        : shift ? InkMaskOp.Add
-                        : InkMaskOp.Replace;
-                    _viewModel.SelectLayerMask(layer.Id, op);
-                    args.Handled = true;
-                }
-                else
-                {
-                    _viewModel.SetActiveLayer(layer.Id, editMask: true);
-                    if (alt) _viewModel.ToggleMaskSoloPreview();
-                    else if (shift) _viewModel.ToggleLayerMaskEnabled(layer.Id);
-                    args.Handled = true;
-                }
+                SelectMaskThumbnail(layer.Id);
+                args.Handled = true;
             };
 
             maskBorder.ContextFlyout = BuildMaskContextMenu(layer);
@@ -506,34 +481,37 @@ public sealed partial class LayersPanel : UserControl
 
         rowGrid.Drop += (_, args) =>
         {
-            if (_viewModel == null || !TryGetDraggedLayerId(args.DataView, out Guid fromId) || fromId == layer.Id || IsDescendant(fromId, layer.Id))
-            {
-                return;
-            }
-
-            double y = args.GetPosition(rowGrid).Y;
-            if (layer.IsGroup && y > 8 && y < rowGrid.ActualHeight - 8)
-            {
-                int childCount = _viewModel.Layers.Count(l => l.ParentId == layer.Id);
-                if (layer.IsFolded) _viewModel.ToggleFoldGroup(layer.Id);
-                _viewModel.MoveLayer(fromId, layer.Id, (uint)childCount);
-            }
-            else
-            {
-                var siblings = _viewModel.Layers.Where(l => l.ParentId == layer.ParentId).ToList();
-                int uiIdx = siblings.FindIndex(l => l.Id == layer.Id);
-                if (uiIdx >= 0)
-                {
-                    int nativeIdx = (siblings.Count - 1) - uiIdx;
-                    bool dropAbove = y < rowGrid.ActualHeight * 0.5;
-                    int targetNativeIdx = Math.Max(0, nativeIdx + (dropAbove ? 1 : 0));
-                    _viewModel.MoveLayer(fromId, layer.ParentId, (uint)targetNativeIdx);
-                }
-            }
+            if (TryGetDraggedLayerId(args.DataView, out Guid fromId))
+                DropLayer(fromId, layer, args.GetPosition(rowGrid).Y, rowGrid.ActualHeight);
         };
 
         AutomationProperties.SetName(rowGrid, layer.HasMask ? $"{layer.Name}，有图层蒙版" : layer.Name);
-        return new LayerRow(layer, rowGrid, paintImage, maskImage);
+        var row = new LayerRow(layer, rowGrid, paintImage, maskImage, thumbHost, maskBorder);
+        BindNativePenRow(row);
+        return row;
+    }
+
+    private void DropLayer(Guid fromId, LayerItemViewModel layer, double y, double rowHeight)
+    {
+        if (_viewModel == null || fromId == layer.Id || IsDescendant(fromId, layer.Id)) return;
+        if (layer.IsGroup && y > 8 && y < rowHeight - 8)
+        {
+            int childCount = _viewModel.Layers.Count(l => l.ParentId == layer.Id);
+            if (layer.IsFolded) _viewModel.ToggleFoldGroup(layer.Id);
+            _viewModel.MoveLayer(fromId, layer.Id, (uint)childCount);
+        }
+        else
+        {
+            var siblings = _viewModel.Layers.Where(l => l.ParentId == layer.ParentId).ToList();
+            int uiIdx = siblings.FindIndex(l => l.Id == layer.Id);
+            if (uiIdx >= 0)
+            {
+                int nativeIdx = (siblings.Count - 1) - uiIdx;
+                bool dropAbove = y < rowHeight * 0.5;
+                int targetNativeIdx = Math.Max(0, nativeIdx + (dropAbove ? 1 : 0));
+                _viewModel.MoveLayer(fromId, layer.ParentId, (uint)targetNativeIdx);
+            }
+        }
     }
 
     private static bool TryGetDraggedLayerId(DataPackageView data, out Guid id)
@@ -739,7 +717,43 @@ public sealed partial class LayersPanel : UserControl
         _viewModel.SetLayerBlend(id, (InkBlendMode)BlendCombo.SelectedIndex);
     }
 
-    private void OnOpacitySliderPointerPressed(object sender, PointerRoutedEventArgs e)
+    private bool SelectLayerThumbnail(Guid layerId)
+    {
+        if (_viewModel == null) return false;
+        if (IsKeyDown(VirtualKey.Control))
+        {
+            _viewModel.SelectLayerAlpha(layerId, IsKeyDown(VirtualKey.Shift) ? InkMaskOp.Add : InkMaskOp.Replace);
+            return true;
+        }
+        _viewModel.SetActiveLayer(layerId, editMask: false);
+        return false;
+    }
+
+    private void SelectMaskThumbnail(Guid layerId)
+    {
+        if (_viewModel == null) return;
+        bool ctrl = IsKeyDown(VirtualKey.Control);
+        bool alt = IsKeyDown(VirtualKey.Menu);
+        bool shift = IsKeyDown(VirtualKey.Shift);
+        if (ctrl)
+        {
+            var op = (shift && alt) ? InkMaskOp.Intersect
+                : alt ? InkMaskOp.Subtract
+                : shift ? InkMaskOp.Add
+                : InkMaskOp.Replace;
+            _viewModel.SelectLayerMask(layerId, op);
+        }
+        else
+        {
+            _viewModel.SetActiveLayer(layerId, editMask: true);
+            if (alt) _viewModel.ToggleMaskSoloPreview();
+            else if (shift) _viewModel.ToggleLayerMaskEnabled(layerId);
+        }
+    }
+
+    private void OnOpacitySliderPointerPressed(object sender, PointerRoutedEventArgs e) => BeginOpacityDrag();
+
+    private void BeginOpacityDrag()
     {
         if (_viewModel == null || _viewModel.ActiveLayerId == Guid.Empty) return;
         _draggingOpacity = true;

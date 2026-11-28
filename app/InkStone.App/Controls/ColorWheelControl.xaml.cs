@@ -220,12 +220,9 @@ public sealed partial class ColorWheelControl : UserControl
         if (_dragMode != DragMode.None) return;
         var pointerPoint = e.GetCurrentPoint(WheelCanvas);
         Point p = pointerPoint.Position;
-        var expandedSv = new Rect(_svRect.X - 4, _svRect.Y - 4, _svRect.Width + 8, _svRect.Height + 8);
-        double dist = Math.Sqrt((p.X - _center.X) * (p.X - _center.X) + (p.Y - _center.Y) * (p.Y - _center.Y));
-        bool inSquare = expandedSv.Contains(p);
-        if (!inSquare && (dist < _innerRadius - 6 || dist > _outerRadius + 6)) return;
-        if (!CapturePointer(e.Pointer)) return;
-        _dragMode = inSquare ? DragMode.Sv : DragMode.Hue;
+        var mode = HitWheel(p);
+        if (mode == DragMode.None || !CapturePointer(e.Pointer)) return;
+        _dragMode = mode;
         _pointerId = e.Pointer.PointerId;
         e.Handled = true;
 
@@ -241,12 +238,25 @@ public sealed partial class ColorWheelControl : UserControl
         UpdateColorAtPoint(p, _dragMode);
     }
 
+    private DragMode HitWheel(Point p)
+    {
+        var expandedSv = new Rect(_svRect.X - 4, _svRect.Y - 4, _svRect.Width + 8, _svRect.Height + 8);
+        double dist = Math.Sqrt((p.X - _center.X) * (p.X - _center.X) + (p.Y - _center.Y) * (p.Y - _center.Y));
+        if (expandedSv.Contains(p)) return DragMode.Sv;
+        return dist >= _innerRadius - 6 && dist <= _outerRadius + 6 ? DragMode.Hue : DragMode.None;
+    }
+
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (_dragMode == DragMode.None || e.Pointer.PointerId != _pointerId) return;
-        if (!_pendingPoint.HasValue) CompositionTarget.Rendering += OnDragFrame;
-        _pendingPoint = e.GetCurrentPoint(WheelCanvas).Position;
+        QueueDragPoint(e.GetCurrentPoint(WheelCanvas).Position);
         e.Handled = true;
+    }
+
+    private void QueueDragPoint(Point point)
+    {
+        if (!_pendingPoint.HasValue) CompositionTarget.Rendering += OnDragFrame;
+        _pendingPoint = point;
     }
 
     private void OnDragFrame(object? sender, object args)

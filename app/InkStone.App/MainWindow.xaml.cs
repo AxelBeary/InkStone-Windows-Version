@@ -70,12 +70,8 @@ public sealed partial class MainWindow : Window
         ViewModel.RefreshTemplates(screenW, screenH);
 
         Studio.Initialize(ViewModel, this);
-        Studio.CanvasControl.NativePenFailed += async reason =>
-        {
-            await ApplyPenCompatibilityAsync(false, save: true);
-            if (!_windowClosed && !Studio.CanvasControl.PenCompatibilityEnabled)
-                Studio.CanvasControl.ShowToast("原生笔输入不可用，已恢复默认模式。" + reason);
-        };
+        Studio.CanvasControl.NativePenFailed += RestoreDefaultPenAfterFailure;
+        Studio.NativeUiPenFailed += RestoreDefaultPenAfterFailure;
         WindowRootGrid.Loaded += RestorePenCompatibility;
         Studio.ReferenceImageRequested += ShowReferenceImage;
         Gallery.ViewModel = ViewModel;
@@ -115,7 +111,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _windowClosed = true;
-            Studio.CanvasControl.ClosePenInput();
+            Studio.ClosePenInput();
             _referenceImage?.Close();
             _themeSettings.Changed -= OnSystemThemeChanged;
             Studio.CloseAllFloatingPanels();
@@ -871,6 +867,13 @@ public sealed partial class MainWindow : Window
             if (!_windowClosed) await SwitchPenModeAsync(enable, save);
         }
         finally { _penModeChange.Release(); }
+    }
+
+    private async void RestoreDefaultPenAfterFailure(string reason)
+    {
+        await ApplyPenCompatibilityAsync(false, save: true);
+        if (!_windowClosed && !Studio.CanvasControl.PenCompatibilityEnabled)
+            Studio.CanvasControl.ShowToast("原生笔输入不可用，已恢复默认模式。" + reason);
     }
 
     private async Task SwitchPenModeAsync(bool enable, bool save)

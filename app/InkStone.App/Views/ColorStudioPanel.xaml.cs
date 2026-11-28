@@ -561,7 +561,9 @@ public sealed partial class ColorStudioPanel : UserControl
         _viewModel.SetForegroundColor(color, remember: true);
     }
 
-    private void OnSliderCommit(object sender, PointerRoutedEventArgs e)
+    private void OnSliderCommit(object sender, PointerRoutedEventArgs e) => CommitSliderColor();
+
+    private void CommitSliderColor()
     {
         _viewModel?.RememberCurrentColor();
         RebuildRecentColors();

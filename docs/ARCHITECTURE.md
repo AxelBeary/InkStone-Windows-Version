@@ -172,7 +172,9 @@ On `SwapChainPanel.SizeChanged` or `CompositionScaleChanged`:
 
 Both receivers deliver samples to the same brush tools, document and D3D12 presenter. A mode switch keeps the same undo and redo stacks. Normal mode archives synchronously. Compatibility mode owns the optional worker in `engine/background_undo.rs` and can use the same synchronous drain under memory pressure. Disabling compatibility joins the worker. Polling a disabled worker leaves the policy unchanged.
 
-`scripts/test.ps1 -VerifyOnly` checks receiver dependencies and runs the engine history tests. On an interactive Windows desktop, run `scripts/test-pen-modes.ps1 -ExePath <InkStone.App.exe>` to exercise real window ownership, pen delivery and undo across mode switches.
+`StudioView.NativePen.cs` creates the UI bindings only when compatibility is enabled. The docked editor and detached panels share those bindings, and each window owns a `NativeUiPenSurface` for its own contacts. `NativeUiPenActions` uses XAML geometry and invokes control actions directly. Control-specific adapters live in `*.NativePen.cs` and share action methods with the routed handlers. If Windows omits the device type during hit testing and delivers a mouse contact to the compatibility window, the window handles that contact using the same control actions. Text editing and unsupported targets fall through. Closing a panel destroys its native input window. Disabling compatibility destroys all native input windows and releases the UI bindings.
+
+`scripts/test.ps1 -VerifyOnly` checks receiver dependencies and runs the engine history tests. On an interactive Windows desktop, run `scripts/test-pen-modes.ps1 -ExePath <InkStone.App.exe>` to check native window ownership, color and inspector input, and undo across mode switches. `-HitTestOnly` checks window ownership and hit testing without creating a synthetic pen device.
 
 ## 5. Native Storage & Persistence (`inkstone-io`)
 

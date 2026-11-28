@@ -5,7 +5,7 @@
 .EXAMPLE
     ./scripts/test-pen-modes.ps1 -ExePath ./dist/extracted/app/InkStone.App.exe
 #>
-param([Parameter(Mandatory)][string]$ExePath)
+param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly)
 
 $ErrorActionPreference = 'Stop'
 if (![Environment]::Is64BitProcess) { throw 'Run in x64 PowerShell.' }
@@ -33,9 +33,13 @@ function Wait-For($description, [scriptblock]$check) {
     throw "Timed out waiting for $description"
 }
 
-function Find-Control($property, $value) {
+function Find-Control($property, $value, $controlType) {
     $query = [System.Windows.Automation.AndCondition]::new(
         $ownProcess, [System.Windows.Automation.PropertyCondition]::new($property, $value))
+    if ($controlType) {
+        $query = [System.Windows.Automation.AndCondition]::new($query, [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $controlType))
+    }
     Wait-For $value {
         $element = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst($descendants, $query)
         if ($element -and !$element.Current.IsOffscreen) { $element }
@@ -55,14 +59,41 @@ function Switch-Mode([bool]$enable) {
     Invoke-Control $item
     Invoke-Control (Find-Control $name $verb)
     [void](Wait-For 'native window ownership' {
-        ([PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero) -eq $enable
+        $canvasNative = [PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero
+        $uiNative = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero
+        $canvasNative -eq $enable -and $uiNative -eq $enable
     })
 }
 
-function Assert-History([bool]$canUndo, [bool]$canRedo) {
-    [void](Wait-For "undo=$canUndo redo=$canRedo" {
+function Assert-History([bool]$canUndo, [bool]$canRedo, [string]$after = 'application action') {
+    [void](Wait-For "undo=$canUndo redo=$canRedo after $after" {
         $undo.Current.IsEnabled -eq $canUndo -and $redo.Current.IsEnabled -eq $canRedo
     })
+}
+
+function Get-Center($control) {
+    $rect = $control.Current.BoundingRectangle
+    @([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+}
+
+function Assert-UiHit($surface, $control, [int]$expected) {
+    [void](Wait-For "native hit $expected on $($control.Current.AutomationId)" {
+        $x, $y = Get-Center $control
+        [PenModeTestInput]::HitTest($surface, $x, $y) -eq $expected
+    })
+}
+
+function Tap-Control($control, $owner = $window) {
+    $x, $y = Get-Center $control
+    [PenModeTestInput]::Stroke($owner, $x, $y, 0, 0)
+}
+
+function Test-MouseAndShortcut($control, [bool]$priorUndo, [string]$mode) {
+    $x, $y = Get-Center $control
+    [PenModeTestInput]::MouseClick($window, $x, $y)
+    Assert-History $true $false "$mode mouse click"
+    [PenModeTestInput]::UndoShortcut($window)
+    Assert-History $priorUndo $true "$mode Ctrl+Z"
 }
 
 # InkStone reads LOCALAPPDATA at startup. Each run gets its own empty gallery.
@@ -83,7 +114,70 @@ try {
     $undo = Find-Control $id 'BtnTitleUndo'
     $redo = Find-Control $id 'BtnTitleRedo'
     if ([PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero) { throw 'Native window exists in default mode' }
+    if ([PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero) { throw 'Native UI window exists in default mode' }
     Assert-History $false $false
+    if (!$HitTestOnly) { Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode' }
+
+    Switch-Mode $true
+    $surface = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface')
+    $wheel = Find-Control $id 'ColorWheelControl'
+    $mode = Find-Control $id 'ColorModeHsb'
+    $addLayer = Find-Control $id 'LayersAddPaintButton'
+    Assert-UiHit $surface $wheel 1
+    Assert-UiHit $surface $mode 1
+    Assert-UiHit $surface $addLayer 1
+    Assert-UiHit $surface (Find-Control $id 'ColorHexBox') -1
+    Assert-UiHit $surface (Find-Control $id 'CanvasSurface') -1
+
+    if ($HitTestOnly) {
+        Switch-Mode $false
+        Write-Output 'PASS: native UI hit testing for color wheel, inspector tab, layer button and canvas pass-through, with both HWNDs removed on disable.'
+        return
+    }
+
+    Test-MouseAndShortcut $addLayer $false 'newly enabled compatibility mode'
+    $x, $y = Get-Center $wheel
+    $oldColor = $wheel.Current.ItemStatus
+    [PenModeTestInput]::Stroke($window, $x, $y, 20, 12)
+    [void](Wait-For 'pen drag changes the color' { $wheel.Current.ItemStatus -ne $oldColor })
+    Tap-Control $mode
+    $slider = Find-Control $name 'HSB 色相' ([System.Windows.Automation.ControlType]::Slider)
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    $rect = $slider.Current.BoundingRectangle
+    [PenModeTestInput]::Stroke($window, [int]($rect.X + $rect.Width * .2), [int]($rect.Y + $rect.Height / 2), [int]($rect.Width * .55), 0)
+    [void](Wait-For 'native slider reaches its final value' { $range.Current.Value -ge 260 -and $range.Current.Value -le 280 })
+    Tap-Control $addLayer
+    Assert-History $true $false
+    Invoke-Control $undo
+
+    Tap-Control (Find-Control $id 'LayersMoreActionsButton')
+    $addFromMenu = Find-Control $name '新建图层' ([System.Windows.Automation.ControlType]::MenuItem)
+    Assert-UiHit $surface $addFromMenu 1
+    Tap-Control $addFromMenu
+    Assert-History $true $false
+    Invoke-Control $undo
+    Assert-History $false $true
+    Test-MouseAndShortcut $addLayer $false 'compatibility mode after pen input'
+
+    Tap-Control (Find-Control $id 'BtnDetachUpperPanel')
+    $floating = Wait-For 'floating panel native UI window' {
+        $hwnd = [PenModeTestInput]::GetForegroundWindow()
+        if ($hwnd -ne $window -and [PenModeTestInput]::FindNativeSurface($hwnd, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero) { $hwnd }
+    }
+    $floatingSurface = [PenModeTestInput]::FindNativeSurface($floating, 'InkStone UI Pen Surface')
+    $showWheel = Find-Control $id 'ColorModeWheel'
+    Assert-UiHit $floatingSurface $showWheel 1
+    Tap-Control $showWheel $floating
+    $detachedWheel = Find-Control $id 'ColorWheelControl'
+    Assert-UiHit $floatingSurface $detachedWheel 1
+    $floatingRoot = [System.Windows.Automation.AutomationElement]::FromHandle($floating)
+    $floatingRoot.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    [void](Wait-For 'floating panel native window destroyed' {
+        [PenModeTestInput]::FindNativeSurface($floating, 'InkStone UI Pen Surface') -eq [IntPtr]::Zero
+    })
+    [void][PenModeTestInput]::SetForegroundWindow($window)
+
+    Switch-Mode $false
 
     [PenModeTestInput]::Stroke($window, [int]($area.X + $area.Width * .45), [int]($area.Y + $area.Height * .46))
     Assert-History $true $false
@@ -101,7 +195,8 @@ try {
     Assert-History $false $true
     [PenModeTestInput]::Stroke($window, [int]($area.X + $area.Width * .55), [int]($area.Y + $area.Height * .50))
     Assert-History $true $false
-    Write-Output 'PASS: native HWND ownership, pen strokes in both modes, cross-mode undo/redo, default receiver restored.'
+    Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $true 'restored default mode'
+    Write-Output 'PASS: native color and inspector actions, mouse and keyboard in both modes, cross-mode pen and undo/redo.'
 }
 finally {
     if ($process -and !$process.HasExited) {

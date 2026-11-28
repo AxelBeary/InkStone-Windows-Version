@@ -104,8 +104,12 @@ if (-not $BenchOnly -and -not $AuditOnly) {
                 throw "$relative depends on $receiver outside its input boundary."
             }
         }
+        if ($relative -notlike 'Controls/Input/*' -and $relative -notlike '*.NativePen.cs' -and
+            $source -match '\bNativeUiPen(?:Surface|Actions|Bindings)\b') {
+            throw "$relative depends on the native UI pen receiver outside compatibility code."
+        }
     }
-    Write-Host 'PASS: pen receivers are isolated behind the canvas coordinator.'
+    Write-Host 'PASS: canvas pen receivers and native UI pen bindings are isolated.'
     Invoke-Checked -FilePath 'cargo' -ArgumentList (@('test') + $cargoFlags + @('--workspace'))
 }
 

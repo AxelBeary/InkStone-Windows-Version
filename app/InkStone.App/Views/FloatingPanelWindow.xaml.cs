@@ -88,6 +88,7 @@ public sealed partial class FloatingPanelWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        StopNativeUiPen();
         _themeSettings.Changed -= OnSystemThemeChanged;
         RootGrid.ActualThemeChanged -= OnActualThemeChanged;
     }
