@@ -245,27 +245,26 @@ public sealed partial class CanvasControl : UserControl
         nint window = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
         var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(SurfacePanel);
         _compositionTouchpad ??= new CompositionTouchpad(visual, ApplyTouchpadNavigation);
-        _touchpadRotation ??= new TouchpadRotation(window, TouchpadAnchor, RotateBy);
+        _touchpadRotation ??= new TouchpadRotation(window, IsOverCanvas, RotateBy);
     }
 
     private void ApplyTouchpadNavigation(Point before, Point after, double scale, double rotation)
     {
         if (!_isWindowActive || _viewModel?.IsGalleryVisible != false || _gesture != GestureState.Idle) return;
-        _touchpadRotation?.TransformAnchor(before, after, scale);
         ApplyCameraGesture(before, after, scale, rotation);
     }
 
-    private Point? TouchpadAnchor(Point clientPixels)
+    private bool IsOverCanvas(Point clientPixels)
     {
         if (_viewModel?.IsGalleryVisible != false || _gesture != GestureState.Idle || XamlRoot is not { } root)
-            return null;
+            return false;
         if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsLightDismissEnabled || p.Child is ContentDialog))
-            return null;
+            return false;
         Point at = new(clientPixels.X / root.RasterizationScale, clientPixels.Y / root.RasterizationScale);
         Point local = root.Content.TransformToVisual(SurfacePanel).TransformPoint(at);
         if (local.X < 0 || local.Y < 0 || local.X >= SurfacePanel.ActualWidth || local.Y >= SurfacePanel.ActualHeight)
-            return null;
-        return local;
+            return false;
+        return true;
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -540,20 +539,11 @@ public sealed partial class CanvasControl : UserControl
         QueueViewportUpdate();
     }
 
-    public void RotateBy(double deltaScreenRadians, Point? anchor = null)
-    {
-        Point a = anchor ?? ViewCenter;
-        Point docA = ViewToDoc(a);
-        double delta = (_flippedH != _flippedV) ? -deltaScreenRadians : deltaScreenRadians;
-        _rotation = NormalizeAngle(_rotation + delta);
-        Reanchor(docA, a);
-        _isFitted = false;
-        QueueViewportUpdate();
-    }
+    public void RotateBy(double deltaScreenRadians) => SetScreenRotation(ScreenRotation + deltaScreenRadians);
 
-    public void SetScreenRotation(double screenRadians, Point? anchor = null)
+    public void SetScreenRotation(double screenRadians)
     {
-        Point a = anchor ?? ViewCenter;
+        Point a = ViewCenter;
         Point docA = ViewToDoc(a);
         _rotation = NormalizeAngle((_flippedH != _flippedV) ? -screenRadians : screenRadians);
         Reanchor(docA, a);
@@ -909,7 +899,7 @@ public sealed partial class CanvasControl : UserControl
                     {
                         nextScreen = Math.Round(nextScreen / (Math.PI / 12.0)) * (Math.PI / 12.0);
                     }
-                    SetScreenRotation(nextScreen, ViewCenter);
+                    SetScreenRotation(nextScreen);
                     ShowTransientHud($"{(int)Math.Round(ScreenRotation * 180.0 / Math.PI)}°", view);
                 }
                 break;
@@ -1120,8 +1110,13 @@ public sealed partial class CanvasControl : UserControl
         if (before == after && scale == 1 && screenRotation == 0) return;
         Point doc = ViewToDoc(before);
         _zoom = Math.Clamp(_zoom * scale, 0.0125, 32.0);
-        _rotation = NormalizeAngle(_rotation + (_flippedH != _flippedV ? -screenRotation : screenRotation));
         Reanchor(doc, after);
+        if (screenRotation != 0)
+        {
+            // Pan and pinch follow the fingers. A twist turns around the visible canvas center.
+            RotateBy(screenRotation);
+            return;
+        }
         _isFitted = false;
         QueueViewportUpdate();
     }
@@ -1258,7 +1253,7 @@ public sealed partial class CanvasControl : UserControl
                 _viewModel.Session.CancelWillow();
                 RequestFrame();
             }
-            else if (_gesture == GestureState.Rotate) SetScreenRotation(_rotateStartScreen, ViewCenter);
+            else if (_gesture == GestureState.Rotate) SetScreenRotation(_rotateStartScreen);
         }
         _gesture = GestureState.Idle;
         _activePointerId = null;
