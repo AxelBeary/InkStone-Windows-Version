@@ -4,9 +4,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Loaded="OnLoaded" Unloaded="OnUnloaded">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Padding="12,8,12,12" Spacing="6">
+        <StackPanel Padding="12,8" Spacing="4">
             <TextBlock Text="{Binding SelectedPresetTitle}" FontWeight="SemiBold"
-                       Margin="0,0,0,4" TextTrimming="CharacterEllipsis" />
+                       TextTrimming="CharacterEllipsis" />
             <CheckBox x:Name="SmoothingCheck" Content="自适应平滑"
                       Checked="OnSmoothingToggled" Unchecked="OnSmoothingToggled"
                       ToolTipService.ToolTip="慢画时抑制抖动，快画时更紧密地跟随笔尖" />

@@ -139,7 +139,11 @@ public sealed partial class StudioView : UserControl
     private void ToolRailScroll_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         double availH = e.NewSize.Height;
-        bool compact = availH > 0 && availH < 435;
+        int children = ToolRailStack.Children.Count;
+        int dividers = ToolRailStack.Children.OfType<Rectangle>().Count();
+        double regularHeight = ToolRailScroll.Padding.Top + ToolRailScroll.Padding.Bottom
+            + (children - dividers) * 32 + dividers * 9 + Math.Max(0, children - 1) * 2;
+        bool compact = availH > 0 && availH < regularHeight;
         double btnH = compact ? 27.0 : 32.0;
         double divMargin = compact ? 2.0 : 4.0;
         ToolRailStack.Spacing = compact ? 1.0 : 2.0;
