@@ -35,8 +35,10 @@ pub struct UploadRingBuffer {
     in_flight: VecDeque<(u64, usize)>,
 }
 
+
+// SAFETY: Map returns a stable address in the owned upload resource. Only exclusive
+// methods write to it, and the submission mutex and fences protect each ring allocation.
 unsafe impl Send for UploadRingBuffer {}
-unsafe impl Sync for UploadRingBuffer {}
 
 impl UploadRingBuffer {
     pub fn new(device: &ID3D12Device, capacity: usize) -> Result<Self, GpuError> {
@@ -185,8 +187,6 @@ pub struct ReadbackStaging {
     capacity: usize,
 }
 
-unsafe impl Send for ReadbackStaging {}
-unsafe impl Sync for ReadbackStaging {}
 
 impl ReadbackStaging {
     pub fn new() -> Self {

@@ -21,8 +21,6 @@ pub struct CpuDescriptorArena {
     free_list: Vec<u32>,
 }
 
-unsafe impl Send for CpuDescriptorArena {}
-unsafe impl Sync for CpuDescriptorArena {}
 
 impl CpuDescriptorArena {
     pub fn new(
@@ -103,8 +101,6 @@ pub struct ShaderVisibleRingHeap {
     in_flight: VecDeque<(u64, u32)>,
 }
 
-unsafe impl Send for ShaderVisibleRingHeap {}
-unsafe impl Sync for ShaderVisibleRingHeap {}
 
 impl ShaderVisibleRingHeap {
     pub fn new(device: &ID3D12Device, capacity: u32) -> Result<Self, GpuError> {

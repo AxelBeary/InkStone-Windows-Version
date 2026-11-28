@@ -1,9 +1,10 @@
 use std::collections::HashMap;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use windows::core::Interface;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -908,7 +909,7 @@ pub(crate) struct GpuInner {
     allocators: Vec<AllocatorSlot>,
     next_allocator: usize,
     fence: ID3D12Fence,
-    fence_event: HANDLE,
+    fence_event: OwnedHandle,
     next_fence_value: AtomicU64,
     pub(crate) upload_ring: UploadRingBuffer,
     pub(crate) readback: ReadbackStaging,
@@ -919,8 +920,6 @@ pub(crate) struct GpuInner {
     recording_buffers: Vec<ID3D12Resource>,
 }
 
-unsafe impl Send for GpuInner {}
-unsafe impl Sync for GpuInner {}
 
 impl GpuInner {
     fn completed_fence(&self) -> u64 {
@@ -933,9 +932,9 @@ impl GpuInner {
         }
         unsafe {
             self.fence
-                .SetEventOnCompletion(value, self.fence_event)
+                .SetEventOnCompletion(value, HANDLE(self.fence_event.as_raw_handle()))
                 .map_err(|e| GpuError::from_hresult("SetEventOnCompletion", e))?;
-            WaitForSingleObject(self.fence_event, INFINITE);
+            WaitForSingleObject(HANDLE(self.fence_event.as_raw_handle()), INFINITE);
         }
         Ok(())
     }
@@ -1330,11 +1329,6 @@ impl Drop for GpuInner {
     fn drop(&mut self) {
         let last = self.next_fence_value.load(Ordering::Relaxed).saturating_sub(1);
         let _ = self.wait_for_fence(last);
-        if !self.fence_event.is_invalid() {
-            unsafe {
-                let _ = CloseHandle(self.fence_event);
-            }
-        }
     }
 }
 
@@ -1342,6 +1336,7 @@ pub struct GpuContext {
     pub(crate) adapter: IDXGIAdapter3,
     pub(crate) factory: IDXGIFactory4,
     pub(crate) lifecycle: Arc<Mutex<ResourceLifecycle>>,
+    // Serializes command list/allocator recording and mapped upload-ring writes.
     pub(crate) inner: Mutex<GpuInner>,
     info: GpuInfo,
     typed_uav_rgba8: bool,
@@ -1355,8 +1350,6 @@ pub struct GpuContext {
     full_mask: Arc<GpuTexture>,
 }
 
-unsafe impl Send for GpuContext {}
-unsafe impl Sync for GpuContext {}
 
 impl Drop for GpuContext {
     fn drop(&mut self) {
@@ -1461,6 +1454,8 @@ impl GpuContext {
         let fence_event = unsafe { CreateEventW(None, false, false, None) }
             .map_err(|e| GpuError::from_hresult("CreateEventW", e.into()))?;
 
+        // SAFETY: CreateEventW returned a new, owned kernel handle.
+        let fence_event = unsafe { OwnedHandle::from_raw_handle(fence_event.0) };
         let lifecycle = Arc::new(Mutex::new(ResourceLifecycle::new(&device)?));
         let upload_ring = UploadRingBuffer::new(&device, UPLOAD_RING_BYTES)?;
         let srv_uav_ring = ShaderVisibleRingHeap::new(&device, SHADER_VISIBLE_RING_SLOTS)?;

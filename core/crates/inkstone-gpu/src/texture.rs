@@ -71,8 +71,6 @@ pub struct ResourceLifecycle {
     pub total_allocated_bytes: AtomicU64,
 }
 
-unsafe impl Send for ResourceLifecycle {}
-unsafe impl Sync for ResourceLifecycle {}
 
 impl ResourceLifecycle {
     pub fn new(device: &ID3D12Device) -> Result<Self, GpuError> {
@@ -213,8 +211,6 @@ impl std::fmt::Debug for GpuTexture {
     }
 }
 
-unsafe impl Send for GpuTexture {}
-unsafe impl Sync for GpuTexture {}
 
 impl GpuTexture {
     pub fn create(
