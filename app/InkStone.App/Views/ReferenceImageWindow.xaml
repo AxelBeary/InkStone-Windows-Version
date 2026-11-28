@@ -16,6 +16,8 @@
         <TitleBar x:Name="ReferenceTitleBar" VerticalAlignment="Top" Background="Transparent">
             <TitleBar.Resources>
                 <x:Double x:Key="TitleBarExpandedHeight">32</x:Double>
+                <StaticResource x:Key="SubtleButtonBackgroundPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                <StaticResource x:Key="SubtleButtonBackgroundPressed" ResourceKey="SubtleFillColorTransparentBrush" />
                 <Style x:Key="ReferenceActionStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
                     <Setter Property="Width" Value="32" />
                     <Setter Property="Height" Value="32" />
@@ -38,9 +40,11 @@
                                   Background="Transparent" Click="Pin_Click" ToolTipService.ToolTip="置顶参考图"
                                   AutomationProperties.Name="置顶参考图" AutomationProperties.AutomationId="ReferencePin">
                         <ToggleButton.Resources>
+                            <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                            <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="SubtleFillColorTransparentBrush" />
                             <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SubtleFillColorTransparentBrush" />
-                            <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SubtleFillColorSecondaryBrush" />
-                            <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="SubtleFillColorTertiaryBrush" />
+                            <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                            <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="SubtleFillColorTransparentBrush" />
                             <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="AccentTextFillColorPrimaryBrush" />
                             <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="AccentTextFillColorPrimaryBrush" />
                             <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="AccentTextFillColorSecondaryBrush" />
