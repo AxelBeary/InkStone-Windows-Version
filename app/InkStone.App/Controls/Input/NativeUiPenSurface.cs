@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
 
 namespace InkStone.App.Controls.Input;
@@ -28,10 +29,10 @@ internal sealed class NativeUiPenSurface : IDisposable
     private bool _failed;
 
     internal NativeUiPenSurface(Window owner, FrameworkElement coverage, NativeUiPenBindings bindings,
-        Action<string> onFailure, Func<bool>? isEnabled = null)
+        Action<string> onFailure, Func<bool>? isEnabled = null, MenuBar? menuBar = null)
     {
         _coverage = coverage;
-        _actions = new NativeUiPenActions((FrameworkElement)owner.Content, bindings);
+        _actions = new NativeUiPenActions((FrameworkElement)owner.Content, bindings, menuBar);
         _appWindow = owner.AppWindow;
         _owner = WinRT.Interop.WindowNative.GetWindowHandle(owner);
         _procedure = WindowMessage;

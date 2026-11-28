@@ -182,7 +182,7 @@
             </CommandBar.PrimaryCommands>
 
             <CommandBar.Content>
-                <MenuBar VerticalAlignment="Center" Background="Transparent">
+                <MenuBar x:Name="StudioMenuBar" VerticalAlignment="Center" Background="Transparent">
                     <MenuBarItem Title="文件">
                         <MenuFlyoutItem Text="新建画布…" Click="MenuNewCanvas_Click">
                             <MenuFlyoutItem.KeyboardAccelerators>

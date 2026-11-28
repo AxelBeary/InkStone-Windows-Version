@@ -882,7 +882,7 @@ public sealed partial class MainWindow : Window
         bool previous = Studio.CanvasControl.PenCompatibilityEnabled;
         try
         {
-            await Studio.SetPenCompatibilityAsync(enable, this);
+            await Studio.SetPenCompatibilityAsync(enable, this, StudioMenuBar);
             if (_windowClosed) return;
             ViewModel.Session.SetBackgroundUndo(enable);
             if (save)
@@ -906,7 +906,7 @@ public sealed partial class MainWindow : Window
         {
             if (!_windowClosed)
             {
-                try { await Studio.SetPenCompatibilityAsync(previous, this); }
+                try { await Studio.SetPenCompatibilityAsync(previous, this, StudioMenuBar); }
                 catch (Exception restoreError)
                 {
                     // Native setup falls back to WinUI on failure. Match the archive

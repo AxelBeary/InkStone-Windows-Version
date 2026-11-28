@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
@@ -10,33 +11,57 @@ namespace InkStone.App.Controls.Input;
 
 // Translate a native contact into a control action on the UI thread. XAML supplies
 // geometry, focus and control state. It does not recognize the pen gesture.
-internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindings bindings)
+internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindings bindings, MenuBar? menuBar)
 {
     internal sealed record Gesture(Action<Point>? Move, Action<Point?> End);
     private object? _lastTap;
     private Point _lastTapPoint;
     private long _lastTapTime;
 
-    internal FrameworkElement? Find(Point point) => FindAction(FindContentHit(point));
-
-    private DependencyObject? FindContentHit(Point point)
+    internal FrameworkElement? Find(Point point)
     {
+        var hit = FindContentHit(point, out var outsideMenu);
+        if (outsideMenu == null || menuBar == null || FindOpenTopMenu() == null) return FindAction(hit);
+
+        // Keep dismissal on the native receiver. Only another menu header may
+        // use that contact; an outside tap must not start drawing or click through.
+        foreach (var header in menuBar.Items)
+        {
+            if (header.IsLoaded && header.IsEnabled && header.IsHitTestVisible &&
+                header.Visibility == Visibility.Visible && ContainsPoint(header, point)) return header;
+        }
+        return outsideMenu;
+    }
+
+    private DependencyObject? FindContentHit(Point point, out Popup? outsideMenu)
+    {
+        outsideMenu = null;
         if (root.XamlRoot is not { } xamlRoot) return null;
         var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot);
         for (int i = popups.Count - 1; i >= 0; i--)
         {
             var popup = popups[i];
-            if (popup.Child is not { } child || child is ToolTip) continue;
-            var hit = Hit(point, child);
-            if (hit != null) return hit;
-            if (popup.IsLightDismissEnabled || child is ContentDialog) return null;
+            if (popup.Child is not { } child || child is ToolTip || (child is MenuFlyoutPresenter && !popup.IsOpen)) continue;
+            // WinUI hit testing may return its full-window light-dismiss canvas.
+            // Test the visible presenter bounds before resolving a menu item.
+            if (child is not MenuFlyoutPresenter presenter || ContainsPoint(presenter, point))
+            {
+                var hit = Hit(point, child);
+                if (hit != null) return hit;
+            }
+            if (child is ContentDialog) return null;
+            if (popup.IsLightDismissEnabled)
+            {
+                if (child is MenuFlyoutPresenter) outsideMenu = popup;
+                return null;
+            }
         }
         return Hit(point, root);
     }
 
     internal bool Scroll(Point point, int delta, bool horizontal)
     {
-        var scroll = FindAncestor<ScrollViewer>(FindContentHit(point),
+        var scroll = FindAncestor<ScrollViewer>(FindContentHit(point, out _),
             element => horizontal ? element.ScrollableWidth > 0 : element.ScrollableHeight > 0);
         if (scroll == null) return false;
         double distance = delta / 120.0 * 48;
@@ -70,6 +95,13 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
 
     internal Gesture? Begin(FrameworkElement target, Point start, bool secondary, bool allowPan)
     {
+        if ((target is Popup or MenuBarItem) && FindOpenTopMenu() is { } open)
+        {
+            open.Pattern.Collapse();
+            if (target is MenuBarItem header && header != open.Item) Activate(header, start);
+            return null;
+        }
+
         if (secondary)
         {
             var contextTarget = FindAncestor<FrameworkElement>(target, element => element.ContextFlyout != null);
@@ -102,6 +134,18 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
         if (target is Slider slider) return BeginSlider(slider, start);
         bindings.Taps.TryGetValue(target, out var tap);
         return TapGesture(target, start, target is ScrollViewer ? null : () => Activate(target, start), allowPan, tap?.Drop);
+    }
+
+    private (MenuBarItem Item, IExpandCollapseProvider Pattern)? FindOpenTopMenu()
+    {
+        if (menuBar == null) return null;
+        foreach (var item in menuBar.Items)
+        {
+            var peer = FrameworkElementAutomationPeer.FromElement(item) ?? FrameworkElementAutomationPeer.CreatePeerForElement(item);
+            if (peer?.GetPattern(PatternInterface.ExpandCollapse) is IExpandCollapseProvider pattern &&
+                pattern.ExpandCollapseState == ExpandCollapseState.Expanded) return (item, pattern);
+        }
+        return null;
     }
 
     private Gesture TapGesture(FrameworkElement target, Point start, Action? action, bool allowPan, Action<Point>? drop = null)
@@ -200,6 +244,9 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
 
     internal static Point ToLocal(FrameworkElement element, Point point) =>
         element.TransformToVisual(null).Inverse.TransformPoint(point);
+
+    private static bool ContainsPoint(FrameworkElement element, Point point) =>
+        new Rect(0, 0, element.ActualWidth, element.ActualHeight).Contains(ToLocal(element, point));
 
     private static T? FindAncestor<T>(DependencyObject? start, Func<T, bool>? match = null) where T : DependencyObject
     {

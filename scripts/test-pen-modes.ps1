@@ -77,7 +77,9 @@ function Get-Center($control) {
 }
 
 function Assert-UiHit($surface, $control, [int]$expected) {
-    [void](Wait-For "native hit $expected on $($control.Current.AutomationId)" {
+    $label = $control.Current.AutomationId
+    if (!$label) { $label = $control.Current.Name }
+    [void](Wait-For "native hit $expected on $label" {
         $x, $y = Get-Center $control
         [PenModeTestInput]::HitTest($surface, $x, $y) -eq $expected
     })
@@ -92,15 +94,14 @@ function Assert-TopMenuOpens($surface, [string]$title, [string]$entry) {
     $menu = Find-Control $name $title ([System.Windows.Automation.ControlType]::MenuItem)
     Assert-UiHit $surface $menu 1
     Tap-Control $menu
-    $expanded = $menu.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-    [void](Wait-For "the $title menu to open on a pen tap" {
-        $expanded.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded
-    })
+    Assert-TopMenuState $menu ([System.Windows.Automation.ExpandCollapseState]::Expanded)
     [void](Find-Control $name $entry ([System.Windows.Automation.ControlType]::MenuItem))
-    $expanded.Collapse()
-    [void](Wait-For "the $title menu to close" {
-        $expanded.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed
-    })
+    $menu
+}
+
+function Assert-TopMenuState($menu, $state) {
+    $expanded = $menu.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    [void](Wait-For "$($menu.Current.Name) menu state $state" { $expanded.Current.ExpandCollapseState -eq $state })
 }
 
 function Test-MouseAndShortcut($control, [bool]$priorUndo, [string]$mode) {
@@ -150,12 +151,36 @@ try {
         return
     }
 
-    Assert-TopMenuOpens $surface '文件' '新建画布…'
-    Assert-TopMenuOpens $surface '编辑' '撤销'
-    Assert-TopMenuOpens $surface '帮助' '关闭兼容模式'
+    $expanded = [System.Windows.Automation.ExpandCollapseState]::Expanded
+    $collapsed = [System.Windows.Automation.ExpandCollapseState]::Collapsed
+    $fileMenu = Assert-TopMenuOpens $surface '文件' '新建画布…'
+    Assert-UiHit $surface $fileMenu 1
+    Tap-Control $fileMenu
+    Assert-TopMenuState $fileMenu $collapsed
+
+    $fileMenu = Assert-TopMenuOpens $surface '文件' '新建画布…'
+    $editMenu = Find-Control $name '编辑' ([System.Windows.Automation.ControlType]::MenuItem)
+    Assert-UiHit $surface $editMenu 1
+    Tap-Control $editMenu
+    Assert-TopMenuState $fileMenu $collapsed
+    Assert-TopMenuState $editMenu $expanded
+    [void](Find-Control $name '撤销' ([System.Windows.Automation.ControlType]::MenuItem))
+
+    $canUndo = $undo.Current.IsEnabled
+    $canRedo = $redo.Current.IsEnabled
+    $x = [int]($area.X + $area.Width * .80)
+    $y = [int]($area.Y + $area.Height * .60)
+    [void](Wait-For 'native hit for a tap outside the menu' { [PenModeTestInput]::HitTest($surface, $x, $y) -eq 1 })
+    [PenModeTestInput]::Stroke($window, $x, $y, 0, 0)
+    Assert-TopMenuState $editMenu $collapsed
+    Assert-History $canUndo $canRedo 'pen tap outside the menu'
+
+    $helpMenu = Assert-TopMenuOpens $surface '帮助' '关闭兼容模式'
+    Tap-Control $helpMenu
+    Assert-TopMenuState $helpMenu $collapsed
     if ($MenuOnly) {
         Switch-Mode $false
-        Write-Output 'PASS: pen taps open File, Edit and Help in compatibility mode.'
+        Write-Output 'PASS: pen taps open, switch and dismiss top menus in compatibility mode without painting.'
         return
     }
 
