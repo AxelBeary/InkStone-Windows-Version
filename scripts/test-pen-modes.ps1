@@ -65,8 +65,8 @@ function Switch-Mode([bool]$enable) {
     })
 }
 
-function Assert-History([bool]$canUndo, [bool]$canRedo) {
-    [void](Wait-For "undo=$canUndo redo=$canRedo" {
+function Assert-History([bool]$canUndo, [bool]$canRedo, [string]$after = 'application action') {
+    [void](Wait-For "undo=$canUndo redo=$canRedo after $after" {
         $undo.Current.IsEnabled -eq $canUndo -and $redo.Current.IsEnabled -eq $canRedo
     })
 }
@@ -88,12 +88,12 @@ function Tap-Control($control, $owner = $window) {
     [PenModeTestInput]::Stroke($owner, $x, $y, 0, 0)
 }
 
-function Test-MouseAndShortcut($control, [bool]$priorUndo) {
+function Test-MouseAndShortcut($control, [bool]$priorUndo, [string]$mode) {
     $x, $y = Get-Center $control
     [PenModeTestInput]::MouseClick($window, $x, $y)
-    Assert-History $true $false
+    Assert-History $true $false "$mode mouse click"
     [PenModeTestInput]::UndoShortcut($window)
-    Assert-History $priorUndo $true
+    Assert-History $priorUndo $true "$mode Ctrl+Z"
 }
 
 # InkStone reads LOCALAPPDATA at startup. Each run gets its own empty gallery.
@@ -116,6 +116,7 @@ try {
     if ([PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero) { throw 'Native window exists in default mode' }
     if ([PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero) { throw 'Native UI window exists in default mode' }
     Assert-History $false $false
+    if (!$HitTestOnly) { Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode' }
 
     Switch-Mode $true
     $surface = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface')
@@ -134,6 +135,7 @@ try {
         return
     }
 
+    Test-MouseAndShortcut $addLayer $false 'newly enabled compatibility mode'
     $x, $y = Get-Center $wheel
     $oldColor = $wheel.Current.ItemStatus
     [PenModeTestInput]::Stroke($window, $x, $y, 20, 12)
@@ -155,7 +157,7 @@ try {
     Assert-History $true $false
     Invoke-Control $undo
     Assert-History $false $true
-    Test-MouseAndShortcut $addLayer $false
+    Test-MouseAndShortcut $addLayer $false 'compatibility mode after pen input'
 
     Tap-Control (Find-Control $id 'BtnDetachUpperPanel')
     $floating = Wait-For 'floating panel native UI window' {
@@ -193,7 +195,7 @@ try {
     Assert-History $false $true
     [PenModeTestInput]::Stroke($window, [int]($area.X + $area.Width * .55), [int]($area.Y + $area.Height * .50))
     Assert-History $true $false
-    Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $true
+    Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $true 'restored default mode'
     Write-Output 'PASS: native color and inspector actions, mouse and keyboard in both modes, cross-mode pen and undo/redo.'
 }
 finally {

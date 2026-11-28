@@ -17,7 +17,9 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
     private Point _lastTapPoint;
     private long _lastTapTime;
 
-    internal FrameworkElement? Find(Point point)
+    internal FrameworkElement? Find(Point point) => FindAction(FindContentHit(point));
+
+    private DependencyObject? FindContentHit(Point point)
     {
         if (root.XamlRoot is not { } xamlRoot) return null;
         var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot);
@@ -26,10 +28,21 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
             var popup = popups[i];
             if (popup.Child is not { } child || child is ToolTip) continue;
             var hit = Hit(point, child);
-            if (hit != null) return FindAction(hit);
+            if (hit != null) return hit;
             if (popup.IsLightDismissEnabled || child is ContentDialog) return null;
         }
-        return FindAction(Hit(point, root));
+        return Hit(point, root);
+    }
+
+    internal bool Scroll(Point point, int delta, bool horizontal)
+    {
+        var scroll = FindAncestor<ScrollViewer>(FindContentHit(point),
+            element => horizontal ? element.ScrollableWidth > 0 : element.ScrollableHeight > 0);
+        if (scroll == null) return false;
+        double distance = delta / 120.0 * 48;
+        return horizontal
+            ? scroll.ChangeView(Math.Clamp(scroll.HorizontalOffset + distance, 0, scroll.ScrollableWidth), null, null)
+            : scroll.ChangeView(null, Math.Clamp(scroll.VerticalOffset - distance, 0, scroll.ScrollableHeight), null);
     }
 
     private static DependencyObject? Hit(Point point, UIElement scope) =>
@@ -55,20 +68,20 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
         return null;
     }
 
-    internal Gesture? Begin(FrameworkElement target, Point start, bool secondary)
+    internal Gesture? Begin(FrameworkElement target, Point start, bool secondary, bool allowPan)
     {
         if (secondary)
         {
             var contextTarget = FindAncestor<FrameworkElement>(target, element => element.ContextFlyout != null);
             return contextTarget?.ContextFlyout is { } menu
-                ? TapGesture(target, start, () => menu.ShowAt(contextTarget, new FlyoutShowOptions { Position = ToLocal(contextTarget, start) }))
+                ? TapGesture(target, start, () => menu.ShowAt(contextTarget, new FlyoutShowOptions { Position = ToLocal(contextTarget, start) }), allowPan)
                 : null;
         }
 
         if (target is ColorWheelControl wheel)
         {
             if (wheel.BeginNativePenDrag(start)) return new Gesture(wheel.MoveNativePenDrag, wheel.EndNativePenDrag);
-            return TapGesture(target, start, null);
+            return TapGesture(target, start, null, allowPan);
         }
         if (bindings.Drags.TryGetValue(target, out var drag))
         {
@@ -88,12 +101,12 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
         }
         if (target is Slider slider) return BeginSlider(slider, start);
         bindings.Taps.TryGetValue(target, out var tap);
-        return TapGesture(target, start, target is ScrollViewer ? null : () => Activate(target, start), tap?.Drop);
+        return TapGesture(target, start, target is ScrollViewer ? null : () => Activate(target, start), allowPan, tap?.Drop);
     }
 
-    private Gesture TapGesture(FrameworkElement target, Point start, Action? action, Action<Point>? drop = null)
+    private Gesture TapGesture(FrameworkElement target, Point start, Action? action, bool allowPan, Action<Point>? drop = null)
     {
-        var scroll = drop == null ? FindAncestor<ScrollViewer>(target, element => element.ScrollableHeight > 0) : null;
+        var scroll = allowPan && drop == null ? FindAncestor<ScrollViewer>(target, element => element.ScrollableHeight > 0) : null;
         double offset = scroll?.VerticalOffset ?? 0;
         bool moved = false;
         void Move(Point point)

@@ -6,8 +6,8 @@ using Windows.Foundation;
 
 namespace InkStone.App.Controls.Input;
 
-// A pen-only owned window over the editor chrome. Unsupported targets and other
-// devices fall through, so the canvas and the regular XAML input keep their own HWNDs.
+// A compatibility window over the editor chrome. Unsupported targets and devices
+// that Windows identifies during hit testing fall through to their regular windows.
 internal sealed class NativeUiPenSurface : IDisposable
 {
     internal const string WindowTitle = "InkStone UI Pen Surface";
@@ -109,14 +109,20 @@ internal sealed class NativeUiPenSurface : IDisposable
             }
             if (message == 0x21) return 3; // WM_MOUSEACTIVATE / MA_NOACTIVATE
             if (message == 0x2cc) return 1; // Suppress the tablet press-and-hold gesture on this HWND.
+            if (!_failed && _bounds.HasValue && message is 0x20a or 0x20e or 0x24e or 0x24f &&
+                _actions.Scroll(HostPoint(lp), (short)(wp >> 16), message is 0x20e or 0x24f)) return 0;
             uint id = (uint)(wp & 0xffff);
+            uint device = 0;
             if (message == 0x24c && _contact == id) // WM_POINTERCAPTURECHANGED
             {
                 EndContact(null);
                 return 0;
             }
+            // WM_NCHITTEST can be sent without a device type, even for a mouse
+            // contact. When Windows selects this HWND, handle the original mouse
+            // pointer here so its subsequent button message cannot be lost.
             if (!_failed && message is 0x245 or 0x246 or 0x247 or 0x249 or 0x24a &&
-                GetPointerType(id, out uint device) && device == 3 /* PT_PEN */)
+                (_contact == id || (GetPointerType(id, out device) && device is 3 /* PT_PEN */ or 4 /* PT_MOUSE */)))
             {
                 if (((wp >> 16) & 0x8000) != 0) // POINTER_MESSAGE_FLAG_CANCELED
                 {
@@ -129,11 +135,12 @@ internal sealed class NativeUiPenSurface : IDisposable
                 {
                     case 0x246: // WM_POINTERDOWN
                         if (_contact.HasValue) break;
+                        if (device == 4 && ((wp >> 16) & 0x30) == 0) break; // Left or right mouse button.
                         var target = _actions.Find(point);
                         if (target is null) break;
                         if (GetForegroundWindow() != _owner) SetForegroundWindow(_owner);
                         _contact = id;
-                        _gesture = _actions.Begin(target, point, ((wp >> 16) & 0x20) != 0);
+                        _gesture = _actions.Begin(target, point, ((wp >> 16) & 0x20) != 0, allowPan: device == 3);
                         break;
                     case 0x245 when _contact == id: // WM_POINTERUPDATE
                         _gesture?.Move?.Invoke(point);

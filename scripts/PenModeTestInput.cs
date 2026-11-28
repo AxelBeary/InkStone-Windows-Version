@@ -23,6 +23,8 @@ public static class PenModeTestInput
     private struct MouseOrKeyInput
     {
         [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public int MouseX;
+        [FieldOffset(12)] public int MouseY;
         [FieldOffset(8)] public ushort VirtualKey;
         [FieldOffset(12)] public uint KeyFlags;
         [FieldOffset(20)] public uint MouseFlags;
@@ -34,7 +36,7 @@ public static class PenModeTestInput
     [DllImport("user32")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] private static extern IntPtr WindowFromPoint(long point);
-    [DllImport("user32", SetLastError = true)] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32", SetLastError = true)] private static extern uint SendInput(uint count, MouseOrKeyInput[] input, int size);
     [DllImport("user32")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32")] private static extern IntPtr GetWindow(IntPtr window, uint command);
@@ -70,8 +72,18 @@ public static class PenModeTestInput
         var hit = WindowFromPoint(((long)y << 32) | (uint)x);
         if (GetForegroundWindow() != owner || GetAncestor(hit, 3) != GetAncestor(owner, 3))
             throw new InvalidOperationException("The test control must be visible and in the foreground.");
-        if (!SetCursorPos(x, y)) throw new Win32Exception(Marshal.GetLastWin32Error());
-        Send(new MouseOrKeyInput { MouseFlags = 0x2 }, new MouseOrKeyInput { MouseFlags = 0x4 });
+        int left = GetSystemMetrics(76), top = GetSystemMetrics(77);
+        int width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+        Send(new MouseOrKeyInput
+        {
+            MouseX = (int)((x - left + 0.5) * 65536 / width),
+            MouseY = (int)((y - top + 0.5) * 65536 / height),
+            MouseFlags = 0xc001, // MOVE | ABSOLUTE | VIRTUALDESK
+        });
+        Thread.Sleep(60);
+        Send(new MouseOrKeyInput { MouseFlags = 0x2 });
+        Thread.Sleep(60);
+        Send(new MouseOrKeyInput { MouseFlags = 0x4 });
     }
 
     public static void UndoShortcut(IntPtr owner)
