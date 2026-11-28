@@ -9,7 +9,7 @@ namespace InkStone.App.Native;
 public static unsafe partial class InkStoneNative
 {
     public const string DllName = "inkstone_core.dll";
-    public const uint ExpectedAbiVersion = 2;
+    public const uint ExpectedAbiVersion = 3;
 
     // 1. ABI Version, Errors & Memory Deallocation
     [LibraryImport(DllName)]

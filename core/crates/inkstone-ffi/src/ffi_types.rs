@@ -12,7 +12,7 @@ use inkstone_engine::{
 };
 use uuid::Uuid;
 
-pub const INKSTONE_ABI_VERSION: u32 = 2;
+pub const INKSTONE_ABI_VERSION: u32 = 3;
 
 pub type InkBool = u8;
 pub const INK_FALSE: InkBool = 0;

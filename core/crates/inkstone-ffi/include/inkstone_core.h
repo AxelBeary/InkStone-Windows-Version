@@ -36,7 +36,7 @@ extern "C" {
   #define INKSTONE_API __attribute__((visibility("default")))
 #endif
 
-#define INKSTONE_ABI_VERSION 2u
+#define INKSTONE_ABI_VERSION 3u
 #define INKSTONE_TILE_SIDE 256u
 #define INKSTONE_MAX_CANVAS_SIDE 8192u
 
