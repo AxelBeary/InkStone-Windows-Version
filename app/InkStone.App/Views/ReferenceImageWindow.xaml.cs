@@ -2,6 +2,7 @@ using InkStone.App.Models;
 using InkStone.App.Native;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
 
@@ -117,7 +118,10 @@ public sealed partial class ReferenceImageWindow : Window
 
     private void Pin_Click(object sender, RoutedEventArgs e)
     {
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-            presenter.IsAlwaysOnTop = PinButton.IsChecked == true;
+        if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
+        bool pinned = PinButton.IsChecked == true;
+        presenter.IsAlwaysOnTop = pinned;
+        PinGlyph.Glyph = pinned ? "\uE842" : "\uE718";
+        ToolTipService.SetToolTip(PinButton, pinned ? "取消置顶" : "置顶参考图");
     }
 }

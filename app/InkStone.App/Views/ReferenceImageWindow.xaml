@@ -39,9 +39,13 @@
                                   AutomationProperties.Name="置顶参考图" AutomationProperties.AutomationId="ReferencePin">
                         <ToggleButton.Resources>
                             <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SubtleFillColorTransparentBrush" />
+                            <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SubtleFillColorSecondaryBrush" />
+                            <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="SubtleFillColorTertiaryBrush" />
                             <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="AccentTextFillColorPrimaryBrush" />
+                            <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="AccentTextFillColorPrimaryBrush" />
+                            <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="AccentTextFillColorSecondaryBrush" />
                         </ToggleButton.Resources>
-                        <FontIcon Glyph="&#xE718;" FontSize="15" />
+                        <FontIcon x:Name="PinGlyph" Glyph="&#xE718;" FontSize="15" />
                     </ToggleButton>
                 </StackPanel>
             </TitleBar.LeftHeader>
