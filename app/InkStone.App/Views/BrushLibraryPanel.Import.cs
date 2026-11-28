@@ -26,8 +26,8 @@ public sealed partial class BrushLibraryPanel
             if (report.FirstId is { } id && vm.BrushPresets.FirstOrDefault(p => p.Id == id) is { } first)
             {
                 RevealFolder(first);
-                DismissSearch(clear: true);
-                RebuildList();
+                if (_searchExpanded) DismissSearch();
+                else RebuildList();
             }
             summary = $"导入 {report.Imported} 支笔刷，{report.FailedFiles} 个文件未导入，跳过 {report.SkippedPresets} 支笔刷。";
             if (report.Imported > 0)

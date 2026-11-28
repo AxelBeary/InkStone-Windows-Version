@@ -141,17 +141,16 @@ public sealed partial class BrushLibraryPanel : UserControl
         SearchBox.SelectAll();
     }
 
-    private void DismissSearch(bool clear)
+    private void DismissSearch()
     {
         if (!_searchExpanded) return;
         _searchExpanded = false;
         SearchBox.Visibility = Visibility.Collapsed;
         SearchOpenButton.Visibility = Visibility.Visible;
         SavePresetLabel.Visibility = Visibility.Visible;
-        if (clear && !string.IsNullOrEmpty(SearchBox.Text))
-        {
-            SearchBox.Text = string.Empty;
-        }
+        SearchBox.Text = string.Empty;
+        if (_viewModel != null) _viewModel.BrushSearchQuery = string.Empty;
+        RebuildList();
     }
 
     private void RebuildList()
@@ -164,7 +163,7 @@ public sealed partial class BrushLibraryPanel : UserControl
             return;
         }
         _catalogRevision = _viewModel.BrushCatalogRevision;
-        string query = SearchBox.Text.Trim();
+        string query = _searchExpanded ? SearchBox.Text.Trim() : string.Empty;
         var presets = _viewModel.BrushPresets;
         if (query.Length != 0)
         {
@@ -352,7 +351,10 @@ public sealed partial class BrushLibraryPanel : UserControl
         {
             RevealFolder(preset);
             _viewModel?.SelectBrushPreset(preset.Id);
-            DismissSearch(clear: true);
+            if (!_searchExpanded) return;
+            DismissSearch();
+            int index = _rows.FindIndex(row => row.Preset?.Id == preset.Id);
+            if (index >= 0) FoldersHost.GetOrCreateElement(index).StartBringIntoView();
         };
 
         if (!preset.IsFactory)
@@ -403,7 +405,7 @@ public sealed partial class BrushLibraryPanel : UserControl
             {
                 _viewModel.SelectBrushPreset(id);
             }
-            DismissSearch(clear: true);
+            DismissSearch();
         }
     }
 
@@ -506,6 +508,7 @@ public sealed partial class BrushLibraryPanel : UserControl
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
     {
+        if (!_searchExpanded) return;
         if (_viewModel != null)
         {
             _viewModel.BrushSearchQuery = SearchBox.Text;
@@ -517,7 +520,7 @@ public sealed partial class BrushLibraryPanel : UserControl
     {
         if (e.Key == VirtualKey.Escape)
         {
-            DismissSearch(clear: true);
+            DismissSearch();
             SearchOpenButton.Focus(FocusState.Keyboard);
             e.Handled = true;
         }
@@ -527,7 +530,7 @@ public sealed partial class BrushLibraryPanel : UserControl
     {
         if (string.IsNullOrWhiteSpace(SearchBox.Text))
         {
-            DismissSearch(clear: true);
+            DismissSearch();
         }
     }
 }
