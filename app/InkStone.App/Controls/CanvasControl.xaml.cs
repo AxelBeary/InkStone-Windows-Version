@@ -71,7 +71,9 @@ public sealed partial class CanvasControl : UserControl
     private float _lastStrokeAngle;
     private InkPenSample _lastPenSample;
     private bool _hasLastPenSample;
-    private double _lastAirbrushSec;
+    private const int AirbrushIdleDelayMs = 75;
+    private Point _airbrushMotionAnchor;
+    private long _airbrushHoldFromMs;
 
     private bool _spaceHeld;
     private bool _rotateKeyHeld;
@@ -456,21 +458,17 @@ public sealed partial class CanvasControl : UserControl
     private void OnAirbrushTick(object? sender, object e)
     {
         if (_gesture != GestureState.Paint || _viewModel == null || !_hasLastPenSample ||
-            _viewModel.ActiveTool != InkTool.Brush || _viewModel.BrushFamily != InkBrushFamily.Air)
+            _strokeTool != InkTool.Brush || _viewModel.BrushFamily != InkBrushFamily.Air)
         {
             _airbrushTimer.Stop();
             return;
         }
-        double now = Environment.TickCount64 / 1000.0;
-        double elapsed = Math.Clamp(now - _lastAirbrushSec, 0.005, 0.06);
-        if (elapsed >= 1.0 / 55.0)
-        {
-            _lastAirbrushSec = now;
-            var holdSample = _lastPenSample;
-            holdSample.Timestamp = now;
-            _viewModel.Session.AirbrushHold(in holdSample, elapsed);
-            RequestFrame();
-        }
+        long now = Environment.TickCount64;
+        if (now <= _airbrushHoldFromMs) return;
+        double elapsed = (now - _airbrushHoldFromMs) / 1000.0;
+        _airbrushHoldFromMs = now;
+        _viewModel.Session.AirbrushHold(in _lastPenSample, elapsed);
+        RequestFrame();
     }
 
     // ── Camera & Coordinate Transforms (1:1 parity with macOS CanvasStage) ──
@@ -900,7 +898,6 @@ public sealed partial class CanvasControl : UserControl
             e.Capture();
             PushIntermediatePenSamples(e);
             RefreshCursorOverlay();
-            _lastAirbrushSec = Environment.TickCount64 / 1000.0;
             if (strokeTool == InkTool.Brush && _viewModel.BrushFamily == InkBrushFamily.Air)
             {
                 _airbrushTimer.Start();
@@ -1228,10 +1225,19 @@ public sealed partial class CanvasControl : UserControl
         int capacity = raw.Length + 1;
         Span<InkPenSample> buffer = capacity <= 65 ? stackalloc InkPenSample[capacity] : new InkPenSample[capacity];
         int written = 0;
+        bool airbrush = _strokeTool == InkTool.Brush && _viewModel.BrushFamily == InkBrushFamily.Air;
+        bool moved = false;
         foreach (var point in e.ContactHistory(raw))
         {
             var sample = ToPenSample(point);
             if (_hasLastPenSample && sample.Timestamp < _lastPenSample.Timestamp) continue;
+            // Ignore digitizer jitter within one DIP, but count a slow drift away from the anchor.
+            if (airbrush && ((!_hasLastPenSample && written == 0) ||
+                double.Hypot(point.Position.X - _airbrushMotionAnchor.X, point.Position.Y - _airbrushMotionAnchor.Y) > 1.0))
+            {
+                _airbrushMotionAnchor = point.Position;
+                moved = true;
+            }
             buffer[written++] = sample;
         }
         if (written == 0) return;
@@ -1239,6 +1245,7 @@ public sealed partial class CanvasControl : UserControl
         _lastPenSample = batch[^1];
         _hasLastPenSample = true;
         _viewModel.Session.PushStrokeSamples(batch, out _lastStrokeAngle);
+        if (moved) _airbrushHoldFromMs = Environment.TickCount64 + AirbrushIdleDelayMs;
         var profile = _viewModel.BrushProfile;
         _viewModel.LiveTipDirectionRadians = _viewModel.ActiveTool == InkTool.Brush &&
             profile.IsFollowDirection && _lastPenSample.IsEraser == 0

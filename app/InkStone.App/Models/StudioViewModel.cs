@@ -1504,8 +1504,8 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         },
         InkBrushFamily.Air => new InkBrushProfile
         {
-            TipShape = InkBrushTipShape.Round, Hardness = 0f, Roundness = 1f, Angle = 0f, Spacing = 0.12f, Flow = 0.35f,
-            SizePressureMin = 0.56f, SizePressureCurve = 1f, FlowPressureMin = 0.15f, FlowPressureCurve = 1f,
+            TipShape = InkBrushTipShape.Round, Hardness = 0f, Roundness = 1f, Angle = 0f, Spacing = 0.08f, Flow = 0.50f,
+            SizePressureMin = 0.80f, SizePressureCurve = 1f, FlowPressureMin = 0.02f, FlowPressureCurve = 1.25f,
             Smoothing = 0f, GrainIntensity = 0.94f, GrainSize = 1f, PressureSizeEnabled = 1, PressureFlowEnabled = 1,
         },
         InkBrushFamily.Nineteen => new InkBrushProfile

@@ -7,7 +7,7 @@
 **砚绘 · 为 Windows 11 打造的原生数字绘画应用**<br />
 38 波段光谱颜料混色 · Direct3D 12 绘画引擎 · WinUI 3 工作区
 
-[![Release v1.1.2](https://img.shields.io/badge/Release-v1.1.2-2563eb?style=flat-square)](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.1.2)
+[![Release v1.1.3](https://img.shields.io/badge/Release-v1.1.3-2563eb?style=flat-square)](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.1.3)
 [![Windows 11 x64](https://img.shields.io/badge/Windows%2011-24H2%2B%20%C2%B7%20x64-111827?style=flat-square)](#下载与安装)
 [![WinUI 3 and Direct3D 12](https://img.shields.io/badge/WinUI%203-Direct3D%2012-0078d4?style=flat-square)](#从源码构建与验证)
 [![MIT License](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](LICENSE)
@@ -22,19 +22,23 @@
 
 ## 下载与安装
 
-**[下载 v1.1.2 Windows x64 安装包](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.2/InkStone-1.1.2-Windows-x64-Setup.exe)** · [SHA-256 校验文件](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.2/InkStone-1.1.2-Windows-x64-Setup.exe.sha256) · [发行说明](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.1.2)
+**[下载 v1.1.3 Windows x64 安装包](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.3/InkStone-1.1.3-Windows-x64-Setup.exe)** · [SHA-256 校验文件](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.3/InkStone-1.1.3-Windows-x64-Setup.exe.sha256) · [发行说明](docs/releases/1.1.3.md)
 
-1. 双击 `InkStone-1.1.2-Windows-x64-Setup.exe`，按安装向导选择目录和桌面快捷方式。
+1. 双击 `InkStone-1.1.3-Windows-x64-Setup.exe`，按安装向导选择目录和桌面快捷方式。
 2. 从「开始」菜单打开 **InkStone Windows Version**。更新时运行新版安装包即可。可在 Windows 的「已安装的应用」中卸载。
 
 需要 **Windows 11 24H2 或更高版本、x64 处理器**，建议使用支持 **Direct3D 12 Feature Level 12_0** 的 GPU 和最新驱动。安装按当前用户完成，包含 .NET 和 Windows App SDK 运行时。作品库保存于 `%LOCALAPPDATA%\InkStone`，卸载会保留作品。
 
 > [!NOTE]
-> v1.1.2 安装包未进行 Authenticode 签名，Windows SmartScreen 可能会提示发布者未知。要核对下载文件，可在下载目录运行以下 PowerShell 命令。结果应与上方校验文件中的 SHA-256 一致，字母大小写不影响比对。
+> v1.1.3 安装包未进行 Authenticode 签名，Windows SmartScreen 可能会提示发布者未知。要核对下载文件，可在下载目录运行以下 PowerShell 命令。结果应与上方校验文件中的 SHA-256 一致，字母大小写不影响比对。
 >
 > ```powershell
-> (Get-FileHash .\InkStone-1.1.2-Windows-x64-Setup.exe -Algorithm SHA256).Hash
+> (Get-FileHash .\InkStone-1.1.3-Windows-x64-Setup.exe -Algorithm SHA256).Hash
 > ```
+
+## 1.1.3 更新
+
+修复喷枪快速划动时出现一串深浅圆点的问题。轻压可铺出连续的薄雾，慢扫、加压或停笔都能逐渐加深颜色。普通模式和兼容模式均适用。[查看笔迹对比](docs/airbrush-comparison.png)
 
 ## 1.1.2 更新
 
@@ -111,7 +115,7 @@
 
 ## 从源码构建与验证
 
-要构建与已发布安装包对应的版本，请使用 [v1.1.2 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.1.2)。
+要构建与 1.1.3 安装包对应的版本，请使用 [v1.1.3 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.1.3)。
 
 需要 PowerShell 7、.NET SDK 10.0.301+、Rust 1.94+（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows 11 SDK 10.0.26100.0（含 `dxc.exe`）。构建安装包还需 Inno Setup 6，并将 `ISCC.exe` 加入 `PATH` 或传给 `-InnoCompiler`。
 
