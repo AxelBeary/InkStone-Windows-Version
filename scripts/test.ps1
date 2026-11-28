@@ -108,6 +108,10 @@ if (-not $BenchOnly -and -not $AuditOnly) {
             $source -match '\bNativeUiPen(?:Surface|Actions|Bindings)\b') {
             throw "$relative depends on the native UI pen receiver outside compatibility code."
         }
+        if ($relative -like 'Controls/Input/NativeUiPen*.cs' -and
+            $source -match '\b(?:CanvasControl|ColorWheelControl|GradientRampControl|LayersPanel|BrushStudioPanel|ColorStudioPanel|GradientPanel|StudioView|FloatingPanelWindow)\b') {
+            throw "$relative depends on an application view or control instead of NativeUiPenBindings."
+        }
     }
     Write-Host 'PASS: canvas pen receivers and native UI pen bindings are isolated.'
     Invoke-Checked -FilePath 'cargo' -ArgumentList (@('test') + $cargoFlags + @('--workspace'))

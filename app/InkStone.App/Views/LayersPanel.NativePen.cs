@@ -40,8 +40,8 @@ public sealed partial class LayersPanel
             if (parent == LayersHost)
             {
                 var target = _rows.Values.FirstOrDefault(row => row.Element == hit);
-                if (target != null)
-                    DropLayer(fromId, target.Layer, NativeUiPenActions.ToLocal(target.Element, point).Y, target.Element.ActualHeight);
+                if (target != null && NativeUiPenActions.TryToLocal(target.Element, point, out var local))
+                    DropLayer(fromId, target.Layer, local.Y, target.Element.ActualHeight);
                 return;
             }
             hit = parent as UIElement;

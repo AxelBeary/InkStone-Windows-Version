@@ -1,5 +1,6 @@
 using InkStone.App.Controls.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
 
 namespace InkStone.App.Views;
@@ -10,7 +11,7 @@ public sealed partial class StudioView
     private NativeUiPenBindings? _nativeUiPenBindings;
     internal event Action<string>? NativeUiPenFailed;
 
-    internal async Task SetPenCompatibilityAsync(bool enabled, Window owner)
+    internal async Task SetPenCompatibilityAsync(bool enabled, Window owner, MenuBar menuBar)
     {
         if (!enabled) StopNativeUiPen();
         await Canvas.SetPenCompatibilityAsync(enabled, owner, BottomToolBar);
@@ -28,7 +29,8 @@ public sealed partial class StudioView
             _nativeUiPenBindings = bindings;
 
             _nativeUiPen = new NativeUiPenSurface(owner, (FrameworkElement)owner.Content, bindings,
-                ReportNativeUiPenFailure, () => Visibility == Visibility.Visible);
+                ReportNativeUiPenFailure, visibilityGate: this, menuBar: menuBar,
+                passThrough: Canvas, passThroughHole: BottomToolBar);
             foreach (var floating in _floatingWindows.Values)
                 floating.SetNativeUiPen(bindings, ReportNativeUiPenFailure);
         }

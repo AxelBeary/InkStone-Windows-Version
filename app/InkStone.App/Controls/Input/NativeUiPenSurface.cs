@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
 
 namespace InkStone.App.Controls.Input;
@@ -12,13 +13,19 @@ internal sealed class NativeUiPenSurface : IDisposable
 {
     internal const string WindowTitle = "InkStone UI Pen Surface";
 
+    private readonly FrameworkElement _root;
     private readonly FrameworkElement _coverage;
+    private readonly FrameworkElement? _visibilityGate;
+    private readonly FrameworkElement? _passThrough;
+    private readonly FrameworkElement? _passThroughHole;
     private readonly NativeUiPenActions _actions;
     private readonly AppWindow _appWindow;
     private readonly nint _owner;
     private readonly SubclassProcedure _procedure;
     private readonly Action<string> _onFailure;
-    private readonly Func<bool>? _isEnabled;
+    private XamlRoot? _xamlRoot;
+    private long _visibilityToken;
+    private long _passThroughHoleVisibilityToken;
     private nint _window;
     private Rect? _bounds;
     private Pixel _clientOrigin;
@@ -28,15 +35,19 @@ internal sealed class NativeUiPenSurface : IDisposable
     private bool _failed;
 
     internal NativeUiPenSurface(Window owner, FrameworkElement coverage, NativeUiPenBindings bindings,
-        Action<string> onFailure, Func<bool>? isEnabled = null)
+        Action<string> onFailure, FrameworkElement? visibilityGate = null, MenuBar? menuBar = null,
+        FrameworkElement? passThrough = null, FrameworkElement? passThroughHole = null)
     {
+        _root = (FrameworkElement)owner.Content;
         _coverage = coverage;
-        _actions = new NativeUiPenActions((FrameworkElement)owner.Content, bindings);
+        _visibilityGate = visibilityGate;
+        _passThrough = passThrough;
+        _passThroughHole = passThroughHole;
+        _actions = new NativeUiPenActions(_root, bindings, menuBar, passThrough);
         _appWindow = owner.AppWindow;
         _owner = WinRT.Interop.WindowNative.GetWindowHandle(owner);
         _procedure = WindowMessage;
         _onFailure = onFailure;
-        _isEnabled = isEnabled;
         // WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW; WS_POPUP | SS_NOTIFY.
         _window = CreateWindowExW(0x08200080, "STATIC", WindowTitle, 0x80000100,
             0, 0, 0, 0, _owner, 0, 0, 0);
@@ -46,13 +57,59 @@ internal sealed class NativeUiPenSurface : IDisposable
             Dispose();
             throw error;
         }
-        _coverage.LayoutUpdated += LayoutChanged;
+        _coverage.Loaded += CoverageLoaded;
+        _coverage.Unloaded += CoverageUnloaded;
+        _coverage.SizeChanged += CoverageSizeChanged;
+        _coverage.EffectiveViewportChanged += CoverageViewportChanged;
         _appWindow.Changed += WindowChanged;
+        if (_visibilityGate != null)
+            _visibilityToken = _visibilityGate.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, VisibilityChanged);
+        if (_passThrough != null)
+            _passThrough.SizeChanged += PassThroughGeometryChanged;
+        if (_passThroughHole != null)
+        {
+            _passThroughHole.SizeChanged += PassThroughGeometryChanged;
+            _passThroughHole.EffectiveViewportChanged += PassThroughViewportChanged;
+            _passThroughHoleVisibilityToken = _passThroughHole.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, PassThroughVisibilityChanged);
+        }
+        AttachXamlRoot(_coverage.XamlRoot);
         try { UpdateBounds(); }
         catch { Dispose(); throw; }
     }
 
-    private void LayoutChanged(object? sender, object args) => RefreshBounds();
+    private void CoverageLoaded(object sender, RoutedEventArgs e)
+    {
+        AttachXamlRoot(_coverage.XamlRoot);
+        RefreshBounds();
+    }
+
+    private void CoverageUnloaded(object sender, RoutedEventArgs e)
+    {
+        AttachXamlRoot(null);
+        RefreshBounds();
+    }
+
+    private void CoverageSizeChanged(object sender, SizeChangedEventArgs e) => RefreshBounds();
+
+    private void CoverageViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs args) => RefreshBounds();
+
+    private void XamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => RefreshBounds();
+
+    private void VisibilityChanged(DependencyObject sender, DependencyProperty dp) => RefreshBounds();
+
+    private void PassThroughGeometryChanged(object sender, SizeChangedEventArgs e) => RefreshPassThroughBounds();
+
+    private void PassThroughViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs args) => RefreshPassThroughBounds();
+
+    private void PassThroughVisibilityChanged(DependencyObject sender, DependencyProperty dp) => RefreshPassThroughBounds();
+
+    private void AttachXamlRoot(XamlRoot? xamlRoot)
+    {
+        if (ReferenceEquals(_xamlRoot, xamlRoot)) return;
+        if (_xamlRoot != null) _xamlRoot.Changed -= XamlRootChanged;
+        _xamlRoot = xamlRoot;
+        if (_xamlRoot != null) _xamlRoot.Changed += XamlRootChanged;
+    }
 
     private void WindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
@@ -66,28 +123,57 @@ internal sealed class NativeUiPenSurface : IDisposable
         catch (Exception ex) { ReportFailure(ex); }
     }
 
+    private void RefreshPassThroughBounds()
+    {
+        if (_window == 0 || _failed || !_bounds.HasValue) return;
+        try { UpdatePassThroughBounds(); }
+        catch (Exception ex) { ReportFailure(ex); }
+    }
+
+    private void UpdatePassThroughBounds()
+    {
+        if (_passThrough is not { IsLoaded: true, Visibility: Visibility.Visible } pass ||
+            pass.ActualWidth < 1 || pass.ActualHeight < 1)
+        {
+            _actions.SetPassThroughBounds(Rect.Empty, Rect.Empty);
+            return;
+        }
+        var area = pass.TransformToVisual(null).TransformBounds(new Rect(0, 0, pass.ActualWidth, pass.ActualHeight));
+        var hole = _passThroughHole is { IsLoaded: true, Visibility: Visibility.Visible } exclude &&
+            exclude.ActualWidth >= 1 && exclude.ActualHeight >= 1
+            ? exclude.TransformToVisual(null).TransformBounds(new Rect(0, 0, exclude.ActualWidth, exclude.ActualHeight))
+            : Rect.Empty;
+        _actions.SetPassThroughBounds(area, hole);
+    }
+
     private void UpdateBounds()
     {
         if (_window == 0 || _failed) return;
         Pixel origin = default;
-        if (_isEnabled?.Invoke() == false || !_coverage.IsLoaded || _coverage.Visibility != Visibility.Visible ||
+        if ((_visibilityGate != null && _visibilityGate.Visibility != Visibility.Visible) ||
+            !_coverage.IsLoaded || _coverage.Visibility != Visibility.Visible ||
             _coverage.XamlRoot is not { IsHostVisible: true } root || IsIconic(_owner) ||
             _coverage.ActualWidth < 1 || _coverage.ActualHeight < 1 || !ClientToScreen(_owner, ref origin))
         {
             EndContact(null);
+            _actions.SetPassThroughBounds(Rect.Empty, Rect.Empty);
             if (_bounds.HasValue) ShowWindow(_window, 0);
             _bounds = null;
             return;
         }
 
+        AttachXamlRoot(root);
         _clientOrigin = origin;
         _scale = root.RasterizationScale;
-        var area = _coverage.TransformToVisual(null).TransformBounds(new Rect(0, 0, _coverage.ActualWidth, _coverage.ActualHeight));
+        var area = ReferenceEquals(_coverage, _root)
+            ? new Rect(0, 0, _coverage.ActualWidth, _coverage.ActualHeight)
+            : _coverage.TransformToVisual(null).TransformBounds(new Rect(0, 0, _coverage.ActualWidth, _coverage.ActualHeight));
         int left = (int)Math.Floor(origin.X + area.Left * _scale);
         int top = (int)Math.Floor(origin.Y + area.Top * _scale);
         int width = (int)Math.Ceiling(origin.X + area.Right * _scale) - left;
         int height = (int)Math.Ceiling(origin.Y + area.Bottom * _scale) - top;
         var bounds = new Rect(left, top, width, height);
+        UpdatePassThroughBounds();
         if (bounds == _bounds) return;
         bool visible = _bounds.HasValue;
         _bounds = bounds;
@@ -181,8 +267,29 @@ internal sealed class NativeUiPenSurface : IDisposable
 
     public void Dispose()
     {
-        _coverage.LayoutUpdated -= LayoutChanged;
+        _coverage.Loaded -= CoverageLoaded;
+        _coverage.Unloaded -= CoverageUnloaded;
+        _coverage.SizeChanged -= CoverageSizeChanged;
+        _coverage.EffectiveViewportChanged -= CoverageViewportChanged;
+        AttachXamlRoot(null);
         _appWindow.Changed -= WindowChanged;
+        if (_visibilityGate != null && _visibilityToken != 0)
+        {
+            _visibilityGate.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _visibilityToken);
+            _visibilityToken = 0;
+        }
+        if (_passThrough != null)
+            _passThrough.SizeChanged -= PassThroughGeometryChanged;
+        if (_passThroughHole != null)
+        {
+            _passThroughHole.SizeChanged -= PassThroughGeometryChanged;
+            _passThroughHole.EffectiveViewportChanged -= PassThroughViewportChanged;
+            if (_passThroughHoleVisibilityToken != 0)
+            {
+                _passThroughHole.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _passThroughHoleVisibilityToken);
+                _passThroughHoleVisibilityToken = 0;
+            }
+        }
         if (_window == 0) return;
         var window = _window;
         _window = 0;

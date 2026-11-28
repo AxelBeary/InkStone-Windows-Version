@@ -7,12 +7,16 @@ namespace InkStone.App.Controls;
 public sealed partial class GradientRampControl
 {
     internal void BindNativePen(NativeUiPenBindings bindings) => bindings.RegisterDrag(this, BeginNativeStopDrag,
-        point => InsertStopAt(NativeUiPenActions.ToLocal(this, point)));
+        point =>
+        {
+            if (NativeUiPenActions.TryToLocal(this, point, out var local)) InsertStopAt(local);
+        });
 
-    private NativeUiPenActions.Gesture BeginNativeStopDrag(Point start)
+    private NativeUiPenActions.Gesture? BeginNativeStopDrag(Point start)
     {
+        if (!NativeUiPenActions.TryToLocal(this, start, out var localStart)) return null;
         Focus(FocusState.Pointer);
-        int hit = HitTestStop(NativeUiPenActions.ToLocal(this, start));
+        int hit = HitTestStop(localStart);
         bool moveStop = false;
         if (hit >= 0)
         {
@@ -22,8 +26,8 @@ public sealed partial class GradientRampControl
 
         void Move(Point point)
         {
-            if (moveStop && hit < _stops.Count - 1)
-                StopPositionChanged?.Invoke(hit, PositionFromX(NativeUiPenActions.ToLocal(this, point).X));
+            if (moveStop && hit < _stops.Count - 1 && NativeUiPenActions.TryToLocal(this, point, out var local))
+                StopPositionChanged?.Invoke(hit, PositionFromX(local.X));
         }
         return new NativeUiPenActions.Gesture(Move, _ => { });
     }

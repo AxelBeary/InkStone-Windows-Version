@@ -1,18 +1,19 @@
-#Requires -Version 7.4
+﻿#Requires -Version 7.4
 <#
 .SYNOPSIS
     Verify that each pen receiver can take over the same drawing and undo history.
 .EXAMPLE
     ./scripts/test-pen-modes.ps1 -ExePath ./dist/extracted/app/InkStone.App.exe
 #>
-param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly)
+param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly, [switch]$MenuOnly)
 
 $ErrorActionPreference = 'Stop'
 if (![Environment]::Is64BitProcess) { throw 'Run in x64 PowerShell.' }
 $exe = (Resolve-Path -LiteralPath $ExePath).Path
-$desktop = Get-ChildItem "$env:ProgramFiles/dotnet/shared/Microsoft.WindowsDesktop.App" -Directory |
-    Where-Object { ([Version]$_.Name).Major -eq [Environment]::Version.Major } |
-    Sort-Object { [Version]$_.Name } -Descending | Select-Object -First 1
+$desktops = Get-ChildItem "$env:ProgramFiles/dotnet/shared/Microsoft.WindowsDesktop.App" -Directory |
+    Sort-Object { [Version]$_.Name } -Descending
+$desktop = $desktops | Where-Object { ([Version]$_.Name).Major -eq [Environment]::Version.Major } | Select-Object -First 1
+if (!$desktop) { $desktop = $desktops | Where-Object { ([Version]$_.Name).Major -le [Environment]::Version.Major } | Select-Object -First 1 }
 foreach ($assembly in 'WindowsBase','UIAutomationTypes','UIAutomationClient') {
     Add-Type -Path (Join-Path $desktop.FullName "$assembly.dll")
 }
@@ -50,14 +51,33 @@ function Invoke-Control($control) {
     $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-function Switch-Mode([bool]$enable) {
+function Switch-Mode([bool]$enable, [switch]$Cancel) {
     $help = Find-Control $name '帮助'
-    $help.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $disableWithPen = !$enable -and !$HitTestOnly
+    if ($disableWithPen) { Tap-Control $help }
+    else { $help.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() }
     $item = Find-Control $id 'MenuPenCompatibility'
     $verb = if ($enable) { '启动' } else { '关闭' }
     if ($item.Current.Name -ne "${verb}兼容模式") { throw "Unexpected menu label $($item.Current.Name)" }
-    Invoke-Control $item
-    Invoke-Control (Find-Control $name $verb)
+    if ($disableWithPen) {
+        $surface = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface')
+        Assert-UiHit $surface $item 1
+        Tap-Control $item
+        $response = if ($Cancel) { '取消' } else { $verb }
+        $confirmation = Find-Control $name $response ([System.Windows.Automation.ControlType]::Button)
+        Assert-UiHit $surface $confirmation 1
+        Tap-Control $confirmation
+        if ($Cancel) {
+            Assert-UiHit $surface $help 1
+            if ([PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne $surface) {
+                throw 'Cancel changed the input mode.'
+            }
+            return
+        }
+    } else {
+        Invoke-Control $item
+        Invoke-Control (Find-Control $name $verb)
+    }
     [void](Wait-For 'native window ownership' {
         $canvasNative = [PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero
         $uiNative = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero
@@ -77,7 +97,9 @@ function Get-Center($control) {
 }
 
 function Assert-UiHit($surface, $control, [int]$expected) {
-    [void](Wait-For "native hit $expected on $($control.Current.AutomationId)" {
+    $label = $control.Current.AutomationId
+    if (!$label) { $label = $control.Current.Name }
+    [void](Wait-For "native hit $expected on $label" {
         $x, $y = Get-Center $control
         [PenModeTestInput]::HitTest($surface, $x, $y) -eq $expected
     })
@@ -86,6 +108,20 @@ function Assert-UiHit($surface, $control, [int]$expected) {
 function Tap-Control($control, $owner = $window) {
     $x, $y = Get-Center $control
     [PenModeTestInput]::Stroke($owner, $x, $y, 0, 0)
+}
+
+function Assert-TopMenuOpens($surface, [string]$title, [string]$entry) {
+    $menu = Find-Control $name $title ([System.Windows.Automation.ControlType]::MenuItem)
+    Assert-UiHit $surface $menu 1
+    Tap-Control $menu
+    Assert-TopMenuState $menu ([System.Windows.Automation.ExpandCollapseState]::Expanded)
+    [void](Find-Control $name $entry ([System.Windows.Automation.ControlType]::MenuItem))
+    $menu
+}
+
+function Assert-TopMenuState($menu, $state) {
+    $expanded = $menu.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    [void](Wait-For "$($menu.Current.Name) menu state $state" { $expanded.Current.ExpandCollapseState -eq $state })
 }
 
 function Test-MouseAndShortcut($control, [bool]$priorUndo, [string]$mode) {
@@ -116,7 +152,7 @@ try {
     if ([PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero) { throw 'Native window exists in default mode' }
     if ([PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero) { throw 'Native UI window exists in default mode' }
     Assert-History $false $false
-    if (!$HitTestOnly) { Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode' }
+    if (!$HitTestOnly -and !$MenuOnly) { Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode' }
 
     Switch-Mode $true
     $surface = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface')
@@ -135,6 +171,40 @@ try {
         return
     }
 
+    $expanded = [System.Windows.Automation.ExpandCollapseState]::Expanded
+    $collapsed = [System.Windows.Automation.ExpandCollapseState]::Collapsed
+    $fileMenu = Assert-TopMenuOpens $surface '文件' '新建画布…'
+    Assert-UiHit $surface $fileMenu 1
+    Tap-Control $fileMenu
+    Assert-TopMenuState $fileMenu $collapsed
+
+    $fileMenu = Assert-TopMenuOpens $surface '文件' '新建画布…'
+    $editMenu = Find-Control $name '编辑' ([System.Windows.Automation.ControlType]::MenuItem)
+    Assert-UiHit $surface $editMenu 1
+    Tap-Control $editMenu
+    Assert-TopMenuState $fileMenu $collapsed
+    Assert-TopMenuState $editMenu $expanded
+    [void](Find-Control $name '撤销' ([System.Windows.Automation.ControlType]::MenuItem))
+
+    $canUndo = $undo.Current.IsEnabled
+    $canRedo = $redo.Current.IsEnabled
+    $x = [int]($area.X + $area.Width * .80)
+    $y = [int]($area.Y + $area.Height * .60)
+    [void](Wait-For 'native hit for a tap outside the menu' { [PenModeTestInput]::HitTest($surface, $x, $y) -eq 1 })
+    [PenModeTestInput]::Stroke($window, $x, $y, 0, 0)
+    Assert-TopMenuState $editMenu $collapsed
+    Assert-History $canUndo $canRedo 'pen tap outside the menu'
+
+    $helpMenu = Assert-TopMenuOpens $surface '帮助' '关闭兼容模式'
+    Tap-Control $helpMenu
+    Assert-TopMenuState $helpMenu $collapsed
+    if ($MenuOnly) {
+        Switch-Mode $false -Cancel
+        Switch-Mode $false
+        Write-Output 'PASS: pen opens, switches and dismisses top menus, and can cancel or confirm leaving compatibility mode.'
+        return
+    }
+
     Test-MouseAndShortcut $addLayer $false 'newly enabled compatibility mode'
     $x, $y = Get-Center $wheel
     $oldColor = $wheel.Current.ItemStatus
@@ -148,7 +218,14 @@ try {
     [void](Wait-For 'native slider reaches its final value' { $range.Current.Value -ge 260 -and $range.Current.Value -le 280 })
     Tap-Control $addLayer
     Assert-History $true $false
-    Invoke-Control $undo
+    Assert-UiHit $surface $undo 1
+    Tap-Control $undo
+    Assert-History $false $true 'pen tap on toolbar Undo'
+    Assert-UiHit $surface $redo 1
+    Tap-Control $redo
+    Assert-History $true $false 'pen tap on toolbar Redo'
+    Tap-Control $undo
+    Assert-History $false $true 'second pen tap on toolbar Undo'
 
     Tap-Control (Find-Control $id 'LayersMoreActionsButton')
     $addFromMenu = Find-Control $name '新建图层' ([System.Windows.Automation.ControlType]::MenuItem)
@@ -196,7 +273,7 @@ try {
     [PenModeTestInput]::Stroke($window, [int]($area.X + $area.Width * .55), [int]($area.Y + $area.Height * .50))
     Assert-History $true $false
     Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $true 'restored default mode'
-    Write-Output 'PASS: native color and inspector actions, mouse and keyboard in both modes, cross-mode pen and undo/redo.'
+    Write-Output 'PASS: pen in the top toolbar, color and inspector actions, mouse and keyboard in both modes, cross-mode pen and undo/redo.'
 }
 finally {
     if ($process -and !$process.HasExited) {

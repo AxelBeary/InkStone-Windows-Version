@@ -1,3 +1,4 @@
+using InkStone.App.Controls.Input;
 using Microsoft.UI.Xaml;
 using Windows.Foundation;
 
@@ -5,28 +6,29 @@ namespace InkStone.App.Controls;
 
 public sealed partial class ColorWheelControl
 {
-    internal bool BeginNativePenDrag(Point hostPoint)
+    internal void BindNativePen(NativeUiPenBindings bindings) =>
+        bindings.RegisterDrag(this, BeginNativePenDrag);
+
+    private NativeUiPenActions.Gesture? BeginNativePenDrag(Point hostPoint)
     {
-        if (_dragMode != DragMode.None) return false;
-        var point = ToWheelPoint(hostPoint);
+        if (_dragMode != DragMode.None || !NativeUiPenActions.TryToLocal(WheelCanvas, hostPoint, out var point))
+            return null;
         _dragMode = HitWheel(point);
-        if (_dragMode == DragMode.None) return false;
+        if (_dragMode == DragMode.None) return null;
         Focus(FocusState.Pointer);
         UpdateColorAtPoint(point, _dragMode);
-        return true;
+        return new NativeUiPenActions.Gesture(MoveNativePenDrag, EndNativePenDrag);
     }
 
-    internal void MoveNativePenDrag(Point hostPoint)
+    private void MoveNativePenDrag(Point hostPoint)
     {
-        if (IsLoaded && _dragMode != DragMode.None && _pointerId == 0)
-            QueueDragPoint(ToWheelPoint(hostPoint));
+        if (_dragMode != DragMode.None && _pointerId == 0 && NativeUiPenActions.TryToLocal(WheelCanvas, hostPoint, out var point))
+            QueueDragPoint(point);
     }
 
-    internal void EndNativePenDrag(Point? hostPoint)
+    private void EndNativePenDrag(Point? hostPoint)
     {
         if (_dragMode != DragMode.None && _pointerId == 0)
-            FinishDrag(IsLoaded && hostPoint.HasValue ? ToWheelPoint(hostPoint.Value) : null);
+            FinishDrag(hostPoint.HasValue && NativeUiPenActions.TryToLocal(WheelCanvas, hostPoint.Value, out var point) ? point : null);
     }
-
-    private Point ToWheelPoint(Point hostPoint) => WheelCanvas.TransformToVisual(null).Inverse.TransformPoint(hostPoint);
 }
