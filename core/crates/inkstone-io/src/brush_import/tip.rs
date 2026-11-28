@@ -12,7 +12,7 @@ pub(super) fn sample(width: u32, height: u32, depth: u8, data: &[u8]) -> Option<
     if w == 0 || h == 0 || w.checked_mul(h)?.checked_mul(stride)? != data.len() {
         return None;
     }
-    let step = ((w.max(h) + 511) / 512).max(1);
+    let step = w.max(h).div_ceil(512);
     let mut mass = 0.0;
     let (mut sx, mut sy, mut xx, mut yy, mut xy) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let (mut core, mut visible) = (0, 0);
