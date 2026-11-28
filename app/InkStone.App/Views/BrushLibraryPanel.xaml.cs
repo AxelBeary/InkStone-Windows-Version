@@ -354,7 +354,11 @@ public sealed partial class BrushLibraryPanel : UserControl
             if (!_searchExpanded) return;
             DismissSearch();
             int index = _rows.FindIndex(row => row.Preset?.Id == preset.Id);
-            if (index >= 0) FoldersHost.GetOrCreateElement(index).StartBringIntoView();
+            if (index < 0) return;
+            var item = FoldersHost.GetOrCreateElement(index);
+            // A virtualized item needs measured bounds before it can be scrolled into view.
+            item.UpdateLayout();
+            item.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.5, AnimationDesired = false });
         };
 
         if (!preset.IsFactory)
