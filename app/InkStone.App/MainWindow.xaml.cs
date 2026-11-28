@@ -497,19 +497,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void MenuPlaceImage_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = await RasterImagePicker.PickAsync(this);
+            if (file != null) ViewModel.PlaceImage(file.Path);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.RaiseNotification($"无法添加图片：{ex.Message}");
+        }
+    }
+
     private async Task ShowOpenFilePickerAsync()
     {
         var picker = new FileOpenPicker();
         InitializeWithWindow.Initialize(picker, SwapChainPanelInterop.GetWindowHandle(this));
         picker.FileTypeFilter.Add(".inkstone");
         picker.FileTypeFilter.Add(".psd");
-        picker.FileTypeFilter.Add(".png");
-        picker.FileTypeFilter.Add(".jpg");
-        picker.FileTypeFilter.Add(".jpeg");
-        picker.FileTypeFilter.Add(".tif");
-        picker.FileTypeFilter.Add(".tiff");
-        picker.FileTypeFilter.Add(".bmp");
-        picker.FileTypeFilter.Add(".webp");
+        RasterImagePicker.AddFileTypes(picker);
 
         var file = await picker.PickSingleFileAsync();
         if (file != null)

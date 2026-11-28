@@ -93,7 +93,8 @@
                 </StackPanel>
             </Grid>
 
-            <controls:CanvasControl x:Name="Canvas" Grid.Column="1" />
+            <controls:CanvasControl x:Name="Canvas" Grid.Column="1" AllowDrop="True"
+                DragOver="Canvas_DragOver" Drop="Canvas_Drop" />
             <views:BottomBar x:Name="BottomToolBar" Grid.Column="1"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,12" />
 

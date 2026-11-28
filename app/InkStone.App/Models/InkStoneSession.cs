@@ -204,6 +204,16 @@ public sealed unsafe class InkStoneSession : IDisposable
         }
     }
 
+    public string? PlaceImage(string path)
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return LoadError ?? "绘画引擎不可用";
+            var status = InkStoneNative.inkstone_doc_place_image(_engine, path);
+            return status == InkStatus.Ok ? null : InkStoneNative.GetLastError() ?? "图片无法读取";
+        }
+    }
+
     public InkStatus SaveDocument(string path)
     {
         lock (_sync)

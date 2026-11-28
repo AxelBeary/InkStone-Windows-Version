@@ -8,6 +8,8 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using InkStone.App.Controls;
 using InkStone.App.Models;
 using InkStone.App.Native;
@@ -89,6 +91,39 @@ public sealed partial class StudioView : UserControl
 
         SyncUI();
         UpdateViewportReadouts();
+    }
+
+    private void Canvas_DragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = e.AllowedOperations & DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "添加图片为图层";
+        e.Handled = true;
+    }
+
+    private async void Canvas_Drop(object sender, DragEventArgs e)
+    {
+        if (_viewModel == null || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.Handled = true;
+        var deferral = e.GetDeferral();
+        var project = _viewModel.ActiveProjectId;
+        var path = _viewModel.ActiveFilePath;
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            if (_viewModel.IsGalleryVisible || _viewModel.ActiveProjectId != project || _viewModel.ActiveFilePath != path) return;
+            var files = items.OfType<StorageFile>().Where(RasterImagePicker.Supports).ToList();
+            foreach (var file in files) _viewModel.PlaceImage(file.Path);
+            if (files.Count == 0) _viewModel.RaiseNotification("请拖入 PNG、JPEG、TIFF、BMP 或 WebP 图片");
+        }
+        catch (Exception ex)
+        {
+            _viewModel.RaiseNotification($"无法添加图片：{ex.Message}");
+        }
+        finally
+        {
+            deferral.Complete();
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

@@ -130,6 +130,9 @@ public static unsafe partial class InkStoneNative
     public static partial InkStatus inkstone_doc_import_file(nint engine, string utf8Path);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial InkStatus inkstone_doc_place_image(nint engine, string utf8Path);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     public static partial InkStatus inkstone_doc_save(nint engine, string utf8Path);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]

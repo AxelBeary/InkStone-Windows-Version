@@ -150,11 +150,7 @@ pub fn export_banded(
     let mut guard = ExportTempGuard::new(temp_path.clone());
 
     let resolved_dpi = dpi.max(1);
-    let mut profile = match color_space {
-        CanvasColorSpace::SRgb => ColorProfile::new_srgb(),
-        CanvasColorSpace::DisplayP3 => ColorProfile::new_display_p3(),
-        CanvasColorSpace::AdobeRgb => ColorProfile::new_adobe_rgb(),
-    };
+    let mut profile = rgb_profile(color_space);
     // The ICC colorants and tone curves describe the full-range RGB samples.
     profile.cicp = None;
     let icc = profile
@@ -729,6 +725,49 @@ fn import_via_image_reader<R: std::io::BufRead + Seek>(
     ext: Option<&str>,
     layer_name: &str,
 ) -> IoResult<PaintingDocument> {
+    let (mut image, color_space, dpi) = decode_raster(reader, ext)?;
+    premultiply_rgba_in_place(&mut image);
+    tiles_from_premul_rgba(&image, image.width(), image.height(), color_space, dpi, layer_name)
+}
+
+fn rgb_profile(space: CanvasColorSpace) -> ColorProfile {
+    match space {
+        CanvasColorSpace::SRgb => ColorProfile::new_srgb(),
+        CanvasColorSpace::DisplayP3 => ColorProfile::new_display_p3(),
+        CanvasColorSpace::AdobeRgb => ColorProfile::new_adobe_rgb(),
+    }
+}
+
+/// Decodes a raster for insertion into an existing canvas. Filter premultiplied pixels
+/// so downscaling translucent edges cannot bleed hidden RGB into visible pixels.
+pub fn read_layer_image(path: &Path, w: u32, h: u32, target: CanvasColorSpace) -> IoResult<image::RgbaImage> {
+    let (mut pixels, source, _) = decode_raster(BufReader::new(File::open(path)?), None)?;
+    if source != target {
+        let transform = rgb_profile(source)
+            .create_transform_8bit(Layout::Rgba, &rgb_profile(target), Layout::Rgba, TransformOptions::default())
+            .map_err(|e| IoError::Format(format!("色彩转换失败：{e}")))?;
+        let stride = pixels.width() as usize * 4;
+        let mut converted = vec![0; stride];
+        for row in pixels.chunks_exact_mut(stride) {
+            transform.transform(row, &mut converted)
+                .map_err(|e| IoError::Format(format!("色彩转换失败：{e}")))?;
+            row.copy_from_slice(&converted);
+        }
+    }
+    premultiply_rgba_in_place(&mut pixels);
+    if pixels.width() <= w && pixels.height() <= h {
+        return Ok(pixels);
+    }
+    let ratio = (w as f64 / pixels.width() as f64).min(h as f64 / pixels.height() as f64);
+    let width = ((pixels.width() as f64 * ratio).round() as u32).max(1);
+    let height = ((pixels.height() as f64 * ratio).round() as u32).max(1);
+    Ok(image::imageops::thumbnail(&pixels, width, height))
+}
+
+fn decode_raster<R: std::io::BufRead + Seek>(
+    reader: R,
+    ext: Option<&str>,
+) -> IoResult<(image::RgbaImage, CanvasColorSpace, u32)> {
     let mut img_reader = ImageReader::new(reader);
     if let Some(fmt) = ext.and_then(ImageFormat::from_extension) {
         img_reader.set_format(fmt);
@@ -777,12 +816,7 @@ fn import_via_image_reader<R: std::io::BufRead + Seek>(
         dyn_img.apply_orientation(orient);
     }
 
-    let width = dyn_img.width();
-    let height = dyn_img.height();
-    let mut rgba = dyn_img.into_rgba8().into_raw();
-    premultiply_rgba_in_place(&mut rgba);
-
-    tiles_from_premul_rgba(&rgba, width, height, color_space, dpi, layer_name)
+    Ok((dyn_img.into_rgba8(), color_space, dpi))
 }
 
 fn read_tiff_metadata<R: Read + Seek>(reader: R) -> tiff::TiffResult<(Option<CanvasColorSpace>, u32)> {

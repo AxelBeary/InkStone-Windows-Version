@@ -1022,6 +1022,18 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         }
     }
 
+    public void PlaceImage(string path)
+    {
+        if (IsGalleryVisible || GalleryOperationPending) return;
+        if (Session.PlaceImage(path) is { } error)
+        {
+            RaiseNotification($"无法添加图片：{error}");
+            return;
+        }
+        SyncFromEngine();
+        NotifyCanvasRedraw();
+    }
+
     public async Task PasteFromClipboardAsync()
     {
         var payload = await ClipboardHelper.ReadImageFromClipboardAsync();

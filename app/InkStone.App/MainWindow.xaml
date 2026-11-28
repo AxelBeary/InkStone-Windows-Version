@@ -194,6 +194,7 @@
                                 <KeyboardAccelerator Key="O" Modifiers="Control" IsEnabled="False" />
                             </MenuFlyoutItem.KeyboardAccelerators>
                         </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="添加图片为图层…" Click="MenuPlaceImage_Click" />
                         <MenuFlyoutItem Text="画布属性…" Click="MenuCanvasProperties_Click" />
                         <MenuFlyoutItem Text="返回作品库" Click="GalleryToggle_Click">
                             <MenuFlyoutItem.KeyboardAccelerators>

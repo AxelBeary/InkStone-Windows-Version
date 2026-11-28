@@ -511,6 +511,8 @@ INKSTONE_API InkStatus inkstone_doc_open(InkEngine* engine, const char* utf8_pat
 /** Imports `.psd`, `.png`, `.jpg`/`.jpeg`, `.tif`/`.tiff`, `.bmp`, `.webp`, or `.inkstone`. */
 INKSTONE_API InkStatus inkstone_doc_import_file(InkEngine* engine, const char* utf8_path);
 
+INKSTONE_API InkStatus inkstone_doc_place_image(InkEngine* engine, const char* utf8_path);
+
 /** Atomically saves the current document to `.inkstone` (v2 or v3 if masks exist). */
 INKSTONE_API InkStatus inkstone_doc_save(InkEngine* engine, const char* utf8_path);
 

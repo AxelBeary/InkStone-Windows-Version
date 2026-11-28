@@ -356,6 +356,20 @@ pub unsafe extern "C" fn inkstone_doc_import_file(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn inkstone_doc_place_image(
+    engine: *mut InkEngine,
+    utf8_path: *const c_char,
+) -> InkStatus {
+    ffi_guard(|| {
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        let path = cstr_to_str(utf8_path, "utf8_path")?;
+        (*engine).inner.lock().place_image_file(Path::new(path))
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn inkstone_doc_save(
     engine: *mut InkEngine,
     utf8_path: *const c_char,
