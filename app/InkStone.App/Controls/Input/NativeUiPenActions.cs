@@ -38,6 +38,13 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
         outsideMenu = null;
         if (root.XamlRoot is not { } xamlRoot) return null;
         var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot);
+        // A ContentDialog can have a separate full-window smoke layer popup.
+        // Resolve the dialog before that layer or any underlying menu.
+        for (int i = popups.Count - 1; i >= 0; i--)
+        {
+            if (popups[i] is { IsOpen: true, Child: ContentDialog dialog })
+                return FindDialogHit(dialog, point);
+        }
         for (int i = popups.Count - 1; i >= 0; i--)
         {
             var popup = popups[i];
@@ -49,7 +56,6 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
                 var hit = Hit(point, child);
                 if (hit != null) return hit;
             }
-            if (child is ContentDialog) return null;
             if (popup.IsLightDismissEnabled)
             {
                 if (child is MenuFlyoutPresenter) outsideMenu = popup;
@@ -57,6 +63,26 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
             }
         }
         return Hit(point, root);
+    }
+
+    private DependencyObject? FindDialogHit(ContentDialog dialog, Point point)
+    {
+        var hit = VisualTreeHelper.FindElementsInHostCoordinates(point, dialog)
+            .FirstOrDefault(element => FindAncestor<ContentDialog>(element) == dialog);
+        return FindAction(hit) ?? FindDialogButton(dialog, point);
+    }
+
+    private static ButtonBase? FindDialogButton(DependencyObject parent, Point point)
+    {
+        if (parent is UIElement { Visibility: Visibility.Collapsed } or UIElement { IsHitTestVisible: false }) return null;
+        if (parent is ButtonBase { IsEnabled: true, IsLoaded: true } button && ContainsPoint(button, point)) return button;
+
+        for (int i = VisualTreeHelper.GetChildrenCount(parent) - 1; i >= 0; i--)
+        {
+            var hit = FindDialogButton(VisualTreeHelper.GetChild(parent, i), point);
+            if (hit != null) return hit;
+        }
+        return null;
     }
 
     internal bool Scroll(Point point, int delta, bool horizontal)

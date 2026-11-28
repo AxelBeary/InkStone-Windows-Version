@@ -50,14 +50,33 @@ function Invoke-Control($control) {
     $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-function Switch-Mode([bool]$enable) {
+function Switch-Mode([bool]$enable, [switch]$Cancel) {
     $help = Find-Control $name '帮助'
-    $help.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $disableWithPen = !$enable -and !$HitTestOnly
+    if ($disableWithPen) { Tap-Control $help }
+    else { $help.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() }
     $item = Find-Control $id 'MenuPenCompatibility'
     $verb = if ($enable) { '启动' } else { '关闭' }
     if ($item.Current.Name -ne "${verb}兼容模式") { throw "Unexpected menu label $($item.Current.Name)" }
-    Invoke-Control $item
-    Invoke-Control (Find-Control $name $verb)
+    if ($disableWithPen) {
+        $surface = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface')
+        Assert-UiHit $surface $item 1
+        Tap-Control $item
+        $response = if ($Cancel) { '取消' } else { $verb }
+        $confirmation = Find-Control $name $response ([System.Windows.Automation.ControlType]::Button)
+        Assert-UiHit $surface $confirmation 1
+        Tap-Control $confirmation
+        if ($Cancel) {
+            Assert-UiHit $surface $help 1
+            if ([PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne $surface) {
+                throw 'Cancel changed the input mode.'
+            }
+            return
+        }
+    } else {
+        Invoke-Control $item
+        Invoke-Control (Find-Control $name $verb)
+    }
     [void](Wait-For 'native window ownership' {
         $canvasNative = [PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero
         $uiNative = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero
@@ -179,8 +198,9 @@ try {
     Tap-Control $helpMenu
     Assert-TopMenuState $helpMenu $collapsed
     if ($MenuOnly) {
+        Switch-Mode $false -Cancel
         Switch-Mode $false
-        Write-Output 'PASS: pen taps open, switch and dismiss top menus in compatibility mode without painting.'
+        Write-Output 'PASS: pen opens, switches and dismisses top menus, and can cancel or confirm leaving compatibility mode.'
         return
     }
 
