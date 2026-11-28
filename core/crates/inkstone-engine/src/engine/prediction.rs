@@ -13,9 +13,7 @@ impl<G: GpuBackend> Engine<G> {
         &mut self,
         batch: &mut G::Batch,
     ) -> InkResult<Vec<(TileKey, G::Texture)>> {
-        if !self
-            .prediction_deadline
-            .is_some_and(|end| Instant::now() < end)
+        if self.prediction_deadline.is_none_or(|end| Instant::now() >= end)
         {
             self.prediction_deadline = None;
             return Ok(Vec::new());

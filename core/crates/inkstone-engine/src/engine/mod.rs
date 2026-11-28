@@ -1209,12 +1209,16 @@ impl<G: GpuBackend> Engine<G> {
                 if is_smudge {
                     (self.smudge_tile(key, s, batch, true)?, None)
                 } else {
-                    if !s.coverage.contains_key(&key) {
-                        let cov = self.gpu.alloc_texture(TILE_SIDE as u32, TILE_SIDE as u32, GpuFormat::R16Float, false)?;
-                        self.gpu.fill_tex(batch, &cov, [0.0; 4]);
-                        s.coverage.insert(key, cov);
-                    }
-                    (layer_tile, s.coverage.get(&key).cloned())
+                    use std::collections::hash_map::Entry;
+                    let coverage = match s.coverage.entry(key) {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => {
+                            let cov = self.gpu.alloc_texture(TILE_SIDE as u32, TILE_SIDE as u32, GpuFormat::R16Float, false)?;
+                            self.gpu.fill_tex(batch, &cov, [0.0; 4]);
+                            entry.insert(cov)
+                        }
+                    };
+                    (layer_tile, Some(coverage.clone()))
                 }
             };
             let r = box_rect.offset(-key.rect().min_x(), -key.rect().min_y());
