@@ -19,14 +19,14 @@ public sealed partial class CanvasControl
     // Read the complete sample on the dispatcher that received it.
     private readonly record struct CanvasPoint(
         Point Position, uint PointerId, uint FrameId, ulong Timestamp, PointerDeviceType PointerDeviceType,
-        bool IsInContact, bool IsCanceled, bool IsLeftButtonPressed, bool IsMiddleButtonPressed,
+        bool IsInContact, bool IsInRange, bool IsCanceled, bool IsLeftButtonPressed, bool IsMiddleButtonPressed,
         bool IsEraser, float Pressure, float XTilt, float YTilt, float Twist)
     {
         public static CanvasPoint Read(PointerPoint point)
         {
             var p = point.Properties;
             return new(point.Position, point.PointerId, point.FrameId, point.Timestamp, point.PointerDeviceType,
-                point.IsInContact, p.IsCanceled, p.IsLeftButtonPressed, p.IsMiddleButtonPressed,
+                point.IsInContact, p.IsInRange, p.IsCanceled, p.IsLeftButtonPressed, p.IsMiddleButtonPressed,
                 p.IsEraser, p.Pressure, p.XTilt, p.YTilt, p.Twist);
         }
     }
@@ -136,9 +136,7 @@ public sealed partial class CanvasControl
             case PenEvent.Pressed: HandlePointerPressed(e); break;
             case PenEvent.Moved: HandlePointerMoved(e); break;
             case PenEvent.Released: HandlePointerReleased(e); break;
-            case PenEvent.Exited:
-                if (_hoverPoint?.PointerId == id) ClearPointerHover();
-                break;
+            case PenEvent.Exited: HandlePointerExited(e.Current); break;
             case PenEvent.Canceled:
                 if (_hoverPoint?.PointerId == id) ClearPointerHover();
                 if (_activePointerId == id) CancelActiveGesture();
