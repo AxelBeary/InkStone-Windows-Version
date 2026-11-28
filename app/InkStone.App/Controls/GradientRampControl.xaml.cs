@@ -190,9 +190,7 @@ public sealed partial class GradientRampControl : UserControl
         int hit = HitTestStop(p);
         if (hit >= 0)
         {
-            _selectedIndex = hit;
-            SelectedStopChanged?.Invoke(hit);
-            if (hit > 0 && hit < _stops.Count - 1)
+            if (SelectStop(hit))
             {
                 _draggingIndex = hit;
                 CapturePointer(e.Pointer);
@@ -200,6 +198,13 @@ public sealed partial class GradientRampControl : UserControl
             RenderStopMarkers();
             e.Handled = true;
         }
+    }
+
+    private bool SelectStop(int index)
+    {
+        _selectedIndex = index;
+        SelectedStopChanged?.Invoke(index);
+        return index > 0 && index < _stops.Count - 1;
     }
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
@@ -228,12 +233,14 @@ public sealed partial class GradientRampControl : UserControl
 
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        Point p = e.GetPosition(this);
-        if (p.Y <= 26)
-        {
-            StopInsertRequested?.Invoke(PositionFromX(p.X));
-            e.Handled = true;
-        }
+        if (InsertStopAt(e.GetPosition(this))) e.Handled = true;
+    }
+
+    private bool InsertStopAt(Point point)
+    {
+        if (point.Y > 26) return false;
+        StopInsertRequested?.Invoke(PositionFromX(point.X));
+        return true;
     }
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)

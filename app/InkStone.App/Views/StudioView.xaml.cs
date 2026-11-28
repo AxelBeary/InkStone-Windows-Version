@@ -47,7 +47,6 @@ public sealed partial class StudioView : UserControl
     private Window? _ownerWindow;
 
     public CanvasControl CanvasControl => Canvas;
-    internal Task SetPenCompatibilityAsync(bool enabled, Window owner) => Canvas.SetPenCompatibilityAsync(enabled, owner, BottomToolBar);
     public event Action? ReferenceImageRequested;
 
     public StudioView()
@@ -491,6 +490,7 @@ public sealed partial class StudioView : UserControl
         _floatingWindows[kind] = floating;
         _viewModel.SetPanelDetached(kind, true);
         UpdatePanelSlotVisibility();
+        AttachNativePenToFloatingPanel(floating);
         floating.Activate();
     }
 
@@ -680,9 +680,7 @@ public sealed partial class StudioView : UserControl
     private void Splitter_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_draggingWidthSplitter || _viewModel == null) return;
-        double dx = _splitterStartX - e.GetCurrentPoint(WorkspaceRowGrid).Position.X;
-        _viewModel.InspectorWidth = Math.Clamp(_splitterStartWidth + dx, MinimumInspectorWidth, GetAvailableInspectorWidth());
-        UpdateInspectorWidth();
+        ResizeInspector(_splitterStartWidth + _splitterStartX - e.GetCurrentPoint(WorkspaceRowGrid).Position.X);
         e.Handled = true;
     }
 
@@ -694,10 +692,19 @@ public sealed partial class StudioView : UserControl
 
     private void Splitter_PointerCaptureLost(object sender, PointerRoutedEventArgs e) => _draggingWidthSplitter = false;
 
-    private void Splitter_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    private void Splitter_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => ResetInspectorWidth();
+
+    private void ResetInspectorWidth()
     {
         if (_viewModel == null) return;
         _viewModel.InspectorWidth = DefaultInspectorWidth;
+        UpdateInspectorWidth();
+    }
+
+    private void ResizeInspector(double width)
+    {
+        if (_viewModel == null) return;
+        _viewModel.InspectorWidth = Math.Clamp(width, MinimumInspectorWidth, GetAvailableInspectorWidth());
         UpdateInspectorWidth();
     }
 
@@ -714,12 +721,16 @@ public sealed partial class StudioView : UserControl
     private void RowSplitter_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_draggingRowSplitter) return;
+        ResizeInspectorRows(_rowStartTopHeight + e.GetCurrentPoint(InspectorContainer).Position.Y - _rowStartY);
+        e.Handled = true;
+    }
+
+    private void ResizeInspectorRows(double height)
+    {
         double total = Math.Max(360.0, InspectorContainer.ActualHeight - 6.0);
-        double dy = e.GetCurrentPoint(InspectorContainer).Position.Y - _rowStartY;
-        double topH = Math.Clamp(_rowStartTopHeight + dy, 180.0, total - 180.0);
+        double topH = Math.Clamp(height, 180.0, total - 180.0);
         UpperInspectorRow.Height = new GridLength(topH, GridUnitType.Star);
         LowerInspectorRow.Height = new GridLength(total - topH, GridUnitType.Star);
-        e.Handled = true;
     }
 
     private void RowSplitter_PointerReleased(object sender, PointerRoutedEventArgs e)

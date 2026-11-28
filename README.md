@@ -24,6 +24,8 @@
 
 **[下载 v1.1.3 Windows x64 安装包](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.3/InkStone-1.1.3-Windows-x64-Setup.exe)** · [SHA-256 校验文件](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.3/InkStone-1.1.3-Windows-x64-Setup.exe.sha256) · [发行说明](docs/releases/1.1.3.md)
 
+1.1.4 的更新内容见[发行说明](docs/releases/1.1.4.md)。可从当前源码构建 1.1.4 安装包。
+
 1. 双击 `InkStone-1.1.3-Windows-x64-Setup.exe`，按安装向导选择目录和桌面快捷方式。
 2. 从「开始」菜单打开 **InkStone Windows Version**。更新时运行新版安装包即可。可在 Windows 的「已安装的应用」中卸载。
 
@@ -35,6 +37,10 @@
 > ```powershell
 > (Get-FileHash .\InkStone-1.1.3-Windows-x64-Setup.exe -Algorithm SHA256).Hash
 > ```
+
+## 1.1.4 更新
+
+数位笔兼容模式覆盖画布、色轮、侧栏、图层操作、滑块、菜单和浮动面板。如果用笔点按界面或拖动色轮时感觉延迟，可在 **帮助 → 启动兼容模式** 中开启。设置立即生效，重启后保留。同一菜单可切回普通模式。鼠标、触控和键盘快捷键沿用各自的输入方式。
 
 ## 1.1.3 更新
 
@@ -115,7 +121,7 @@
 
 ## 从源码构建与验证
 
-要构建与 1.1.3 安装包对应的版本，请使用 [v1.1.3 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.1.3)。
+当前源码构建 1.1.4。要重建 v1.1.3 的安装包，请使用 [v1.1.3 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.1.3)。
 
 需要 PowerShell 7、.NET SDK 10.0.301+、Rust 1.94+（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows 11 SDK 10.0.26100.0（含 `dxc.exe`）。构建安装包还需 Inno Setup 6，并将 `ISCC.exe` 加入 `PATH` 或传给 `-InnoCompiler`。
 
