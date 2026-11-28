@@ -16,14 +16,13 @@
         <TitleBar x:Name="ReferenceTitleBar" VerticalAlignment="Top" Background="Transparent">
             <TitleBar.Resources>
                 <x:Double x:Key="TitleBarExpandedHeight">32</x:Double>
-                <x:Double x:Key="TitleBarMinDragRegionWidth">0</x:Double>
                 <Style x:Key="ReferenceActionStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
                     <Setter Property="Width" Value="32" />
                     <Setter Property="Height" Value="32" />
                     <Setter Property="Padding" Value="0" />
                 </Style>
             </TitleBar.Resources>
-            <TitleBar.RightHeader>
+            <TitleBar.LeftHeader>
                 <StackPanel Orientation="Horizontal">
                     <Button x:Name="ChooseButton" Style="{StaticResource ReferenceActionStyle}" Click="Choose_Click"
                             ToolTipService.ToolTip="导入参考图" AutomationProperties.Name="导入参考图"
@@ -45,7 +44,7 @@
                         <FontIcon Glyph="&#xE718;" FontSize="15" />
                     </ToggleButton>
                 </StackPanel>
-            </TitleBar.RightHeader>
+            </TitleBar.LeftHeader>
         </TitleBar>
     </Grid>
 </Window>
