@@ -337,6 +337,8 @@
                         <MenuFlyoutItem Text="重置旋转与翻转 (\)" Click="MenuResetOrientation_Click" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Text="显示或隐藏检查器 (Ctrl+Alt+I)" Click="InspectorToggle_Click" />
+                        <MenuFlyoutItem Text="参考图窗口…" Click="MenuReferenceImage_Click"
+                            AutomationProperties.AutomationId="MenuReferenceImage" />
                         <MenuFlyoutSubItem Text="悬浮工具面板">
                             <MenuFlyoutItem Text="悬浮颜色面板" Tag="Color" Click="MenuDetachPanel_Click" />
                             <MenuFlyoutItem Text="悬浮笔刷设置" Tag="Parameters" Click="MenuDetachPanel_Click" />

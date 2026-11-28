@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
     public StudioViewModel ViewModel { get; }
     private readonly ThemeSettings _themeSettings;
     private bool _isFullscreen;
+    private ReferenceImageWindow? _referenceImage;
 
     public MainWindow(StudioViewModel viewModel, bool runDemoStrokes = false)
     {
@@ -102,6 +103,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, args) => args.Cancel = !ViewModel.SaveDocumentSilent();
         Closed += (_, _) =>
         {
+            _referenceImage?.Close();
             _themeSettings.Changed -= OnSystemThemeChanged;
             Studio.CloseAllFloatingPanels();
             ViewModel.Dispose();
@@ -126,6 +128,7 @@ public sealed partial class MainWindow : Window
     {
         if (e.PropertyName == nameof(StudioViewModel.IsGalleryVisible) && ViewModel.IsGalleryVisible)
         {
+            _referenceImage?.Close();
             Studio.CloseAllFloatingPanels();
             Gallery.RefreshUI();
         }
@@ -783,11 +786,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void MenuReferenceImage_Click(object sender, RoutedEventArgs e)
+    {
+        if (_referenceImage == null)
+        {
+            _referenceImage = new ReferenceImageWindow(this, WindowRootGrid.RequestedTheme);
+            _referenceImage.Closed += (_, _) => _referenceImage = null;
+        }
+        _referenceImage.Activate();
+    }
+
     private void MenuTheme_Click(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem { Tag: string tag } && Enum.TryParse<ElementTheme>(tag, out var theme))
         {
             WindowRootGrid.RequestedTheme = theme;
+            _referenceImage?.UpdateTheme(theme);
             ApplyTitleBarCaptionColors();
         }
     }
