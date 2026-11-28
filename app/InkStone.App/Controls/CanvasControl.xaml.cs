@@ -28,6 +28,7 @@ public sealed partial class CanvasControl : UserControl
         Willow,
         Gradient,
         Pan,
+        Zoom,
         Rotate,
         Pick,
         Lasso,
@@ -60,6 +61,9 @@ public sealed partial class CanvasControl : UserControl
     private uint? _activePointerId;
     private Point _pressView;
     private Point _panStartOffset;
+    private double _zoomDragLastY;
+    private bool _zoomDragged;
+    private bool _zoomClickOut;
     private CanvasPoint? _hoverPoint;
     private bool _isPenCursorSuppressed;
     private InkTool _strokeTool;
@@ -539,11 +543,14 @@ public sealed partial class CanvasControl : UserControl
 
     public void SetZoom(double value, Point? anchor = null)
     {
+        double zoom = Math.Clamp(value, 0.0125, 32.0);
+        _isFitted = false;
+        if (zoom == _zoom) return;
+
         Point a = anchor ?? ViewCenter;
         Point docA = ViewToDoc(a);
-        _zoom = Math.Clamp(value, 0.0125, 32.0);
+        _zoom = zoom;
         Reanchor(docA, a);
-        _isFitted = false;
         QueueViewportUpdate();
     }
 
@@ -737,7 +744,19 @@ public sealed partial class CanvasControl : UserControl
 
         if (tool == InkTool.Zoom)
         {
-            SetZoom(_zoom * (altDown ? 0.8 : 1.25), view);
+            if (pt.PointerDeviceType == PointerDeviceType.Touch)
+            {
+                SetZoom(_zoom * (altDown ? 0.8 : 1.25), view);
+            }
+            else
+            {
+                _gesture = GestureState.Zoom;
+                _activePointerId = pt.PointerId;
+                _zoomDragLastY = view.Y;
+                _zoomDragged = false;
+                _zoomClickOut = altDown;
+                e.Capture();
+            }
             e.MarkHandled();
             return;
         }
@@ -892,6 +911,20 @@ public sealed partial class CanvasControl : UserControl
         e.MarkHandled();
     }
 
+    private void UpdateZoomDrag(Point view)
+    {
+        double deltaY = _zoomDragLastY - view.Y;
+        const double clickSlop = 3.0;
+        if (!_zoomDragged && Math.Max(Math.Abs(view.X - _pressView.X), Math.Abs(deltaY)) < clickSlop)
+            return;
+
+        // Incremental deltas allow immediate reversal at either zoom limit.
+        _zoomDragged = true;
+        _zoomDragLastY = view.Y;
+        if (deltaY != 0)
+            SetZoom(_zoom * Math.Pow(2.0, deltaY / 120.0), _pressView);
+    }
+
     private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e) =>
         HandlePointerMoved(new CanvasPointerEvent(SurfacePanel, e));
 
@@ -900,7 +933,6 @@ public sealed partial class CanvasControl : UserControl
         if (_viewModel == null) return;
         var pt = e.Current;
         Point view = pt.Position;
-        Point doc = ViewToDoc(view);
         UpdatePointerHover(pt);
 
         if (_gesture == GestureState.Idle || _activePointerId != pt.PointerId)
@@ -926,6 +958,10 @@ public sealed partial class CanvasControl : UserControl
                 QueueViewportUpdate();
                 break;
 
+            case GestureState.Zoom:
+                UpdateZoomDrag(view);
+                break;
+
             case GestureState.Rotate:
                 if (RotationAngleAt(view) is { } curAngle)
                 {
@@ -942,7 +978,7 @@ public sealed partial class CanvasControl : UserControl
                 break;
 
             case GestureState.Pick:
-                SampleColorAt(doc, view);
+                SampleColorAt(ViewToDoc(view), view);
                 break;
 
             case GestureState.Willow:
@@ -951,6 +987,7 @@ public sealed partial class CanvasControl : UserControl
                 break;
 
             case GestureState.Lasso:
+                Point doc = ViewToDoc(view);
                 if (_lassoDocPoints.Count == 0 ||
                     double.Hypot(doc.X - _lassoDocPoints[^1].X, doc.Y - _lassoDocPoints[^1].Y) * _zoom >= 1.5)
                 {
@@ -960,12 +997,12 @@ public sealed partial class CanvasControl : UserControl
                 break;
 
             case GestureState.Gradient:
-                _gradientEndDoc = ConstrainGradientEnd(doc, _gradientStartDoc, e.Modifiers.HasFlag(VirtualKeyModifiers.Shift));
+                _gradientEndDoc = ConstrainGradientEnd(ViewToDoc(view), _gradientStartDoc, e.Modifiers.HasFlag(VirtualKeyModifiers.Shift));
                 UpdateGradientOverlay();
                 break;
 
             case GestureState.Transform:
-                DragTransform(doc, e.Modifiers.HasFlag(VirtualKeyModifiers.Shift), e.Modifiers.HasFlag(VirtualKeyModifiers.Menu));
+                DragTransform(ViewToDoc(view), e.Modifiers.HasFlag(VirtualKeyModifiers.Shift), e.Modifiers.HasFlag(VirtualKeyModifiers.Menu));
                 RequestFrame();
                 break;
 
@@ -1069,6 +1106,12 @@ public sealed partial class CanvasControl : UserControl
 
             case GestureState.Rotate:
                 HideTransientHud();
+                break;
+
+            case GestureState.Zoom:
+                UpdateZoomDrag(view);
+                if (!_zoomDragged)
+                    SetZoom(_zoom * (_zoomClickOut ? 0.8 : 1.25), _pressView);
                 break;
         }
 
