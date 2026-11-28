@@ -262,6 +262,12 @@ public sealed partial class MainWindow : Window
 
         if (IsTextInputFocused()) return;
 
+        if (e.Key == VirtualKey.Z && e.KeyStatus.WasKeyDown)
+        {
+            e.Handled = true;
+            return;
+        }
+
         // Non-Ctrl painting & viewport shortcuts
         if (HandleStudioKey(e.Key, shift, alt))
         {
@@ -652,6 +658,7 @@ public sealed partial class MainWindow : Window
             "B 画笔    E 橡皮    S 涂抹    K 柳叶笔 (Shift+K 铺色/擦除)\n" +
             "G 油漆桶/渐变 (Shift+G 切换)    I 吸管    L 套索    W 魔棒\n" +
             "V 移动    Ctrl+T 自由变换    H 抓手    Z 缩放\n" +
+            "用缩放工具向上拖动放大，向下拖动缩小。点击放大，Alt+点击缩小。\n" +
             "[ / ] 笔尖大小    Shift+[ / ] 硬度    1–9 / 0 不透明度\n" +
             "按住 Alt 临时吸管    X 交换颜色    D 默认黑白\n" +
             "空格+拖动 平移    按住 R+拖动 旋转画布    F / Shift+F 翻转视图\n" +
