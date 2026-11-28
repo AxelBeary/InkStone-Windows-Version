@@ -893,12 +893,17 @@ impl ProjectLibrary {
             folder: String::new(),
             recipe,
         };
+        self.append_custom_presets(std::slice::from_ref(&preset))?;
+        Ok(preset)
+    }
+
+    /// Commit a complete import batch under the same lock as other catalog edits.
+    pub fn append_custom_presets(&self, presets: &[BrushPreset]) -> IoResult<()> {
+        if presets.is_empty() { return Ok(()); }
         let _guard = self.brush_lock.lock();
         let mut list = self.read_custom_presets_unlocked()?;
-        list.push(preset.clone());
-        let json = serde_json::to_vec_pretty(&list)?;
-        atomic_write_bytes(&self.custom_brushes_path, &json)?;
-        Ok(preset)
+        list.extend_from_slice(presets);
+        atomic_write_bytes(&self.custom_brushes_path, &serde_json::to_vec_pretty(&list)?)
     }
 
     pub fn rename_custom_preset(&self, id: &str, title: &str) -> IoResult<BrushPreset> {

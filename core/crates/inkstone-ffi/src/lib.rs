@@ -2,6 +2,7 @@
 //! Every `extern "C"` entrypoint catches Rust panics at the FFI boundary and stores
 //! diagnostic UTF-8 error strings in thread-local storage (`inkstone_last_error`).
 
+pub mod brush_import;
 pub mod ffi_types;
 pub mod library_ffi;
 pub mod recovery;

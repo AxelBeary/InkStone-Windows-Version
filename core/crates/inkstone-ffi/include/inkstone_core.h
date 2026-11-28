@@ -50,6 +50,7 @@ typedef uint8_t InkBool;
 
 typedef struct InkEngine InkEngine;
 typedef struct InkLibrary InkLibrary;
+typedef struct InkBrushImport InkBrushImport;
 
 /* ============================================================================
  * Status & Basic Types
@@ -1006,6 +1007,12 @@ INKSTONE_API InkStatus inkstone_presets_move_custom(
     InkLibrary* lib,
     const char* utf8_preset_id,
     const char* utf8_folder);
+
+/* Parse a JSON array of UTF-8 paths off-thread. Release the report with inkstone_string_free.
+   Commit any readable members together, then release the batch, including on failure. */
+INKSTONE_API InkStatus inkstone_presets_read_files(const char* paths_json, InkBrushImport** out_batch, char** out_report);
+INKSTONE_API InkStatus inkstone_presets_commit_import(InkLibrary* lib, InkBrushImport* batch);
+INKSTONE_API void inkstone_presets_free_import(InkBrushImport* batch);
 
 INKSTONE_API InkStatus inkstone_presets_delete_custom(
     InkLibrary* lib,
