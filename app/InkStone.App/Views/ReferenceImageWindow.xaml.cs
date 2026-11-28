@@ -121,7 +121,7 @@ public sealed partial class ReferenceImageWindow : Window
         if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
         bool pinned = PinButton.IsChecked == true;
         presenter.IsAlwaysOnTop = pinned;
-        PinRotation.Angle = pinned ? -45 : 0;
+        PinFill.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(PinButton, pinned ? "取消置顶" : "置顶参考图");
     }
 }
