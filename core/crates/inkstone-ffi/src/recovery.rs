@@ -7,6 +7,8 @@ use crate::{InkEngine, ffi_types::*};
 
 pub struct InkRecoverySnapshot(PaintingDocument);
 
+/// # Safety
+/// The engine handle must remain live for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn inkstone_engine_check_device(engine: *const InkEngine) -> InkStatus {
     ffi_guard(|| {
@@ -16,6 +18,9 @@ pub unsafe extern "C" fn inkstone_engine_check_device(engine: *const InkEngine) 
     })
 }
 
+/// # Safety
+/// The engine must remain live. Each output must be aligned, writable and distinct.
+/// Pass each returned non-null snapshot exactly once to `inkstone_doc_write_recovery`.
 #[no_mangle]
 pub unsafe extern "C" fn inkstone_doc_capture_recovery(
     engine: *const InkEngine,
@@ -39,6 +44,9 @@ pub unsafe extern "C" fn inkstone_doc_capture_recovery(
     })
 }
 
+/// # Safety
+/// Transfer ownership of a snapshot returned by `inkstone_doc_capture_recovery`.
+/// It is consumed even on error. The path must be NUL-terminated UTF-8.
 #[no_mangle]
 pub unsafe extern "C" fn inkstone_doc_write_recovery(snapshot: *mut InkRecoverySnapshot, utf8_path: *const c_char) -> InkStatus {
     ffi_guard(|| {
@@ -52,6 +60,8 @@ pub unsafe extern "C" fn inkstone_doc_write_recovery(snapshot: *mut InkRecoveryS
     })
 }
 
+/// # Safety
+/// The engine must remain live and the path must reference a NUL-terminated UTF-8 string.
 #[no_mangle]
 pub unsafe extern "C" fn inkstone_doc_restore_recovery(engine: *mut InkEngine, utf8_path: *const c_char) -> InkStatus {
     ffi_guard(|| {

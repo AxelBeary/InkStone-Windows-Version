@@ -356,6 +356,8 @@ pub unsafe extern "C" fn inkstone_doc_import_file(
     })
 }
 
+/// # Safety
+/// The engine handle must remain live and the path must reference a NUL-terminated UTF-8 string.
 #[no_mangle]
 pub unsafe extern "C" fn inkstone_doc_place_image(
     engine: *mut InkEngine,

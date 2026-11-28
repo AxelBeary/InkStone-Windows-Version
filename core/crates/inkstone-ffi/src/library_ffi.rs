@@ -615,6 +615,8 @@ pub unsafe extern "C" fn inkstone_presets_rename_custom(
     })
 }
 
+/// # Safety
+/// The library handle must remain live. Both input strings must be NUL-terminated UTF-8.
 #[no_mangle]
 pub unsafe extern "C" fn inkstone_presets_move_custom(
     lib: *mut InkLibrary,
