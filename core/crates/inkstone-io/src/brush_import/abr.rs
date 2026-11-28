@@ -1,5 +1,5 @@
 use super::*;
-use brushkit_abr::{parse_abr_all_deferred_without_patterns, BrushDescriptor};
+use brushkit_abr::{parse_abr_all_deferred_without_patterns, AbrVersion, BrushDescriptor};
 
 pub(super) fn read(bytes: &[u8], stem: &str, capacity: usize) -> IoResult<Pack> {
     let source = parse_abr_all_deferred_without_patterns(bytes).map_err(format_error)?;
@@ -10,7 +10,46 @@ pub(super) fn read(bytes: &[u8], stem: &str, capacity: usize) -> IoResult<Pack> 
     if declared > capacity {
         return Err(format_error("ABR 笔刷数量超过本批次上限。"));
     }
-    let mut recipes = Vec::new();
+    let mut recipes: Vec<(Option<usize>, &str, BrushRecipe)> = Vec::new();
+    let mut legacy_samples = Vec::new();
+    if matches!(pack.version, AbrVersion::V1 | AbrVersion::V2) {
+        let mut records = &bytes[4..];
+        for index in 0..declared {
+            let (header, rest) = records
+                .split_at_checked(6)
+                .ok_or_else(|| format_error("ABR 记录头不完整"))?;
+            let kind = u16::from_be_bytes(header[..2].try_into().unwrap());
+            let size = u32::from_be_bytes(header[2..6].try_into().unwrap()) as usize;
+            let (body, next) = rest
+                .split_at_checked(size)
+                .ok_or_else(|| format_error("ABR 记录长度无效"))?;
+            records = next;
+            if body.len() < 6 {
+                continue;
+            }
+            let word = |i| i16::from_be_bytes(body[i..i + 2].try_into().unwrap());
+            let spacing = (f32::from(word(4)) / 100.0).clamp(0.02, 1.5);
+            if kind == 2 {
+                legacy_samples.push((index, spacing));
+            } else if kind == 1
+                && body.len() == 14
+                && word(6) > 0
+                && (0..=100).contains(&word(8))
+                && (0..=100).contains(&word(12))
+            {
+                // Adobe's fixed computed record is not returned by brushkit.
+                let mut r = base_recipe();
+                r.size = f32::from(word(6)).clamp(1.0, 512.0);
+                r.profile.roundness = (f32::from(word(8)) / 100.0).max(0.05);
+                r.profile.angle = f32::from(word(10));
+                r.profile.hardness = f32::from(word(12)) / 100.0;
+                r.profile.spacing = spacing;
+                recipes.push((Some(index), "", r));
+            }
+        }
+        // brushkit exposes sampled legacy records in reverse file order.
+        legacy_samples.reverse();
+    }
     let mut pixel_budget = 256_usize << 20;
     for (index, brush) in pack.brushes.iter().enumerate() {
         let needed = source.tip_decoded_len(index);
@@ -26,7 +65,12 @@ pub(super) fn read(bytes: &[u8], stem: &str, capacity: usize) -> IoResult<Pack> 
             continue;
         };
         apply_descriptor(&mut recipe, &brush.descriptor);
-        recipes.push((brush.preset_index, &brush.name, recipe));
+        let mut ordinal = brush.preset_index;
+        if let Some(&(index, spacing)) = legacy_samples.get(index) {
+            recipe.profile.spacing = spacing;
+            ordinal = Some(index);
+        }
+        recipes.push((ordinal, &brush.name, recipe));
     }
     for brush in &pack.computed_presets {
         let Some(geometry) = &brush.descriptor.computed else {
@@ -56,12 +100,18 @@ pub(super) fn read(bytes: &[u8], stem: &str, capacity: usize) -> IoResult<Pack> 
             preset(&label(name, &format!("{stem} {}", i + 1)), &group, recipe)
         })
         .collect();
-    let note = (skipped != 0).then(|| {
-        format!(
-            "ABR {}：跳过 {skipped} 支无可用笔尖、超出解码限制或不支持的笔刷。",
-            pack.version
-        )
-    });
+    let note = if declared == 0 {
+        Some("未找到任何 ABR 笔刷记录。".to_owned())
+    } else if pack.desc_parse_error.is_some() {
+        Some("预设描述符无法读取；已按可解码的采样笔尖近似。".to_owned())
+    } else {
+        (skipped != 0).then(|| {
+            format!(
+                "ABR {}：跳过 {skipped} 支无可用笔尖、超出解码限制或不支持的笔刷。",
+                pack.version
+            )
+        })
+    };
     Ok(Pack {
         presets,
         skipped,
