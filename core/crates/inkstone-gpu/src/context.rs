@@ -1,15 +1,17 @@
 use std::collections::HashMap;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 
 use windows::core::Interface;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use crate::descriptors::ShaderVisibleRingHeap;
 use crate::memory::{align_up, create_buffer_resource, ReadbackStaging, UploadRingBuffer};
@@ -908,7 +910,7 @@ pub(crate) struct GpuInner {
     allocators: Vec<AllocatorSlot>,
     next_allocator: usize,
     fence: ID3D12Fence,
-    fence_event: HANDLE,
+    fence_event: OwnedHandle,
     next_fence_value: AtomicU64,
     pub(crate) upload_ring: UploadRingBuffer,
     pub(crate) readback: ReadbackStaging,
@@ -919,25 +921,69 @@ pub(crate) struct GpuInner {
     recording_buffers: Vec<ID3D12Resource>,
 }
 
-unsafe impl Send for GpuInner {}
-unsafe impl Sync for GpuInner {}
 
 impl GpuInner {
-    fn completed_fence(&self) -> u64 {
-        unsafe { self.fence.GetCompletedValue() }
+    fn check_device(&self) -> Result<(), GpuError> {
+        unsafe { self.device.GetDeviceRemovedReason() }.map_err(|e| {
+            let mut detail = String::from("GetDeviceRemovedReason");
+            // DRED owns the returned data for the lifetime of this removed device.
+            if let Ok(dred) = self.device.cast::<ID3D12DeviceRemovedExtendedData>() {
+                unsafe {
+                    if let Ok(fault) = dred.GetPageFaultAllocationOutput() {
+                        detail.push_str(&format!("; DRED page fault VA {:#x}", fault.PageFaultVA));
+                    }
+                    if let Ok(output) = dred.GetAutoBreadcrumbsOutput() {
+                        if let Some(node) = output.pHeadAutoBreadcrumbNode.as_ref() {
+                            if let Some(last) = node.pLastBreadcrumbValue.as_ref() {
+                                detail.push_str(&format!("; DRED breadcrumb {last}/{}", node.BreadcrumbCount));
+                                if *last < node.BreadcrumbCount && !node.pCommandHistory.is_null() {
+                                    let op = *node.pCommandHistory.add(*last as usize);
+                                    detail.push_str(&format!(" (next operation {})", op.0));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            GpuError::from_hresult(&detail, e)
+        })
+    }
+
+    fn completed_fence(&self) -> Result<u64, GpuError> {
+        let completed = unsafe { self.fence.GetCompletedValue() };
+        if completed == u64::MAX {
+            self.check_device()?;
+            return Err(GpuError::D3D12("Fence reports device removal".into(), DXGI_ERROR_DEVICE_REMOVED.0));
+        }
+        Ok(completed)
     }
 
     fn wait_for_fence(&self, value: u64) -> Result<(), GpuError> {
-        if value == 0 || self.completed_fence() >= value {
+        if self.completed_fence()? >= value {
             return Ok(());
         }
-        unsafe {
-            self.fence
-                .SetEventOnCompletion(value, self.fence_event)
-                .map_err(|e| GpuError::from_hresult("SetEventOnCompletion", e))?;
-            WaitForSingleObject(self.fence_event, INFINITE);
+        let event = HANDLE(self.fence_event.as_raw_handle());
+        unsafe { self.fence.SetEventOnCompletion(value, event) }
+            .map_err(|e| GpuError::from_hresult("SetEventOnCompletion", e))?;
+        let start = std::time::Instant::now();
+        loop {
+            match unsafe { WaitForSingleObject(event, 250) } {
+                WAIT_OBJECT_0 | WAIT_TIMEOUT => {
+                    if self.completed_fence()? >= value {
+                        return Ok(());
+                    }
+                    self.check_device()?;
+                    if start.elapsed() >= std::time::Duration::from_secs(30) {
+                        if let Ok(device) = self.device.cast::<ID3D12Device5>() {
+                            unsafe { device.RemoveDevice(); }
+                            self.check_device()?;
+                        }
+                        return Err(GpuError::D3D12("GPU fence did not complete within 30 seconds".into(), DXGI_ERROR_WAIT_TIMEOUT.0));
+                    }
+                }
+                _ => return Err(GpuError::from_hresult("WaitForSingleObject", windows::core::Error::from_win32())),
+            }
         }
-        Ok(())
     }
 
     fn acquire_and_begin_list(&mut self, lifecycle: &Arc<Mutex<ResourceLifecycle>>) -> Result<(), GpuError> {
@@ -946,7 +992,7 @@ impl GpuInner {
         let slot_fence = self.allocators[idx].fence_value;
         self.wait_for_fence(slot_fence)?;
 
-        let completed = self.completed_fence();
+        let completed = self.completed_fence()?;
         self.upload_ring.retire(completed);
         self.srv_uav_ring.retire(completed);
         ResourceLifecycle::reclaim_completed_unlocked(lifecycle, completed);
@@ -975,12 +1021,14 @@ impl GpuInner {
             let lists = [Some(self.command_list.cast::<ID3D12CommandList>().unwrap())];
             self.queue.ExecuteCommandLists(&lists);
         }
-        let fence_val = self.next_fence_value.fetch_add(1, Ordering::Relaxed);
+        let fence_val = self.next_fence_value.load(Ordering::Relaxed);
         unsafe {
             self.queue
                 .Signal(&self.fence, fence_val)
                 .map_err(|e| GpuError::from_hresult("CommandQueue::Signal", e))?;
         }
+        // Only wait for fence values successfully submitted to the queue.
+        self.next_fence_value.store(fence_val + 1, Ordering::Relaxed);
         let prev_idx = (self.next_allocator + self.allocators.len() - 1) % self.allocators.len();
         self.allocators[prev_idx].fence_value = fence_val;
         self.upload_ring.mark_submitted(fence_val);
@@ -988,9 +1036,9 @@ impl GpuInner {
 
         let refs = std::mem::take(&mut self.recording_refs);
         let bufs = std::mem::take(&mut self.recording_buffers);
-        let completed = self.completed_fence();
+        let completed = self.completed_fence()?;
         let drained = {
-            let mut lc = lifecycle.lock().unwrap();
+            let mut lc = lifecycle.lock();
             if !refs.is_empty() {
                 lc.in_flight_textures.push_back((fence_val, refs));
             }
@@ -1330,11 +1378,6 @@ impl Drop for GpuInner {
     fn drop(&mut self) {
         let last = self.next_fence_value.load(Ordering::Relaxed).saturating_sub(1);
         let _ = self.wait_for_fence(last);
-        if !self.fence_event.is_invalid() {
-            unsafe {
-                let _ = CloseHandle(self.fence_event);
-            }
-        }
     }
 }
 
@@ -1342,6 +1385,7 @@ pub struct GpuContext {
     pub(crate) adapter: IDXGIAdapter3,
     pub(crate) factory: IDXGIFactory4,
     pub(crate) lifecycle: Arc<Mutex<ResourceLifecycle>>,
+    // Serializes command list/allocator recording and mapped upload-ring writes.
     pub(crate) inner: Mutex<GpuInner>,
     info: GpuInfo,
     typed_uav_rgba8: bool,
@@ -1355,12 +1399,11 @@ pub struct GpuContext {
     full_mask: Arc<GpuTexture>,
 }
 
-unsafe impl Send for GpuContext {}
-unsafe impl Sync for GpuContext {}
 
 impl Drop for GpuContext {
     fn drop(&mut self) {
-        if let Ok(inner) = self.inner.lock() {
+        {
+            let inner = self.inner.lock();
             let last = inner.next_fence_value.load(Ordering::Relaxed).saturating_sub(1);
             let _ = inner.wait_for_fence(last);
         }
@@ -1377,6 +1420,16 @@ impl GpuContext {
         let prefer_warp = options.prefer_warp || std::env::var_os("INKSTONE_USE_WARP").is_some();
         let enable_debug = options.enable_debug_layer || std::env::var_os("INKSTONE_D3D12_DEBUG").is_some();
 
+        static CONFIGURE_DRED: std::sync::Once = std::sync::Once::new();
+        CONFIGURE_DRED.call_once(|| unsafe {
+            let mut settings: Option<ID3D12DeviceRemovedExtendedDataSettings> = None;
+            if D3D12GetDebugInterface(&mut settings).is_ok() {
+                if let Some(settings) = settings {
+                    settings.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                    settings.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                }
+            }
+        });
         if enable_debug {
             unsafe {
                 let mut debug: Option<ID3D12Debug> = None;
@@ -1461,6 +1514,8 @@ impl GpuContext {
         let fence_event = unsafe { CreateEventW(None, false, false, None) }
             .map_err(|e| GpuError::from_hresult("CreateEventW", e.into()))?;
 
+        // SAFETY: CreateEventW returned a new, owned kernel handle.
+        let fence_event = unsafe { OwnedHandle::from_raw_handle(fence_event.0) };
         let lifecycle = Arc::new(Mutex::new(ResourceLifecycle::new(&device)?));
         let upload_ring = UploadRingBuffer::new(&device, UPLOAD_RING_BYTES)?;
         let srv_uav_ring = ShaderVisibleRingHeap::new(&device, SHADER_VISIBLE_RING_SLOTS)?;
@@ -1544,6 +1599,10 @@ impl GpuContext {
         Ok(ctx)
     }
 
+    pub fn check_device(&self) -> Result<(), GpuError> {
+        self.inner.lock().check_device()
+    }
+
     pub fn info(&self) -> &GpuInfo {
         &self.info
     }
@@ -1586,7 +1645,6 @@ impl GpuContext {
         let used = self
             .lifecycle
             .lock()
-            .unwrap()
             .total_allocated_bytes
             .load(Ordering::Relaxed);
         used < budget && bytes <= budget - used
@@ -1600,7 +1658,7 @@ impl GpuContext {
 
     pub fn trim_pools(&self) {
         let _ = self.sync();
-        self.lifecycle.lock().unwrap().trim_pools();
+        self.lifecycle.lock().trim_pools();
     }
 
     pub fn create_texture(
@@ -1610,7 +1668,7 @@ impl GpuContext {
         format: TextureFormat,
         render_target: bool,
     ) -> Result<Arc<GpuTexture>, GpuError> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         GpuTexture::create(&inner.device, &self.lifecycle, width, height, format, render_target)
     }
 
@@ -1632,9 +1690,9 @@ impl GpuContext {
 
     pub fn wait_for_fence(&self, fence_value: u64) -> Result<(), GpuError> {
         let completed = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             inner.wait_for_fence(fence_value)?;
-            inner.completed_fence()
+            inner.completed_fence()?
         };
         ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
         Ok(())
@@ -1642,10 +1700,10 @@ impl GpuContext {
 
     pub fn sync(&self) -> Result<(), GpuError> {
         let completed = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             let latest = inner.next_fence_value.load(Ordering::Relaxed).saturating_sub(1);
             inner.wait_for_fence(latest)?;
-            inner.completed_fence()
+            inner.completed_fence()?
         };
         ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
         Ok(())
@@ -1658,13 +1716,13 @@ impl GpuContext {
         row_pitch: usize,
     ) -> Result<(), GpuError> {
         let completed = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             inner.acquire_and_begin_list(&self.lifecycle)?;
             inner.recording_refs.push(dst.clone());
             inner.encode_upload(dst, bytes, row_pitch, &self.lifecycle)?;
             let fence = inner.submit_open_list(&self.lifecycle)?;
             inner.wait_for_fence(fence)?;
-            inner.completed_fence()
+            inner.completed_fence()?
         };
         ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
         Ok(())
@@ -1705,7 +1763,7 @@ impl GpuContext {
             return Err(GpuError::InvalidArg("Readback output slice too small".into()));
         }
 
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let region_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Alignment: 0,
@@ -1772,10 +1830,8 @@ impl GpuContext {
 
         let fence = inner.submit_open_list(&self.lifecycle)?;
         inner.wait_for_fence(fence)?;
-        let completed = inner.completed_fence();
-        drop(inner);
-        ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
-
+        let completed = inner.completed_fence()?;
+        // Keep exclusive ownership of the shared staging buffer through Unmap.
         let read_range = D3D12_RANGE {
             Begin: 0,
             End: total_bytes as usize,
@@ -1795,6 +1851,8 @@ impl GpuContext {
         }
         let empty_written = D3D12_RANGE { Begin: 0, End: 0 };
         unsafe { staging.Unmap(0, Some(&empty_written)) };
+        drop(inner);
+        ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
         Ok(())
     }
 
@@ -1809,7 +1867,7 @@ impl GpuContext {
             return Ok(Vec::new());
         }
         let byte_size = (entries.len() * 32) as u64;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let uav_buffer = create_buffer_resource(
             &inner.device,
             byte_size,
@@ -1913,10 +1971,7 @@ impl GpuContext {
 
         let fence = inner.submit_open_list(&self.lifecycle)?;
         inner.wait_for_fence(fence)?;
-        let completed = inner.completed_fence();
-        drop(inner);
-        ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
-
+        let completed = inner.completed_fence()?;
         let range = D3D12_RANGE {
             Begin: 0,
             End: byte_size as usize,
@@ -1931,6 +1986,8 @@ impl GpuContext {
         }
         let empty = D3D12_RANGE { Begin: 0, End: 0 };
         unsafe { readback_buf.Unmap(0, Some(&empty)) };
+        drop(inner);
+        ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
         Ok(results)
     }
 
@@ -1944,7 +2001,7 @@ impl GpuContext {
         let target = self.create_texture(size, size, TextureFormat::Rgba8Unorm, true)?;
         let rtv = target.rtv_cpu().expect("Render target missing RTV");
 
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.acquire_and_begin_list(&self.lifecycle)?;
         let draws = tiles.len() + usize::from(base.is_some());
         inner.ensure_ring_space((draws + 1) * 256, draws, &self.lifecycle)?;
@@ -2077,7 +2134,7 @@ impl GpuContext {
             }
         };
 
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.acquire_and_begin_list(&self.lifecycle)?;
         if let Some(batch) = pre_batch {
             self.encode_batch_commands(&mut inner, &batch)?;
@@ -2094,7 +2151,7 @@ impl GpuContext {
         )?;
         let fence = inner.submit_open_list(&self.lifecycle)?;
         inner.wait_for_fence(fence)?;
-        let completed = inner.completed_fence();
+        let completed = inner.completed_fence()?;
         drop(inner);
         ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
         Ok(())
@@ -2284,7 +2341,7 @@ impl GpuContext {
         if batch.commands.is_empty() {
             return Ok(0);
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.acquire_and_begin_list(&self.lifecycle)?;
         self.encode_batch_commands(&mut inner, &batch)?;
         inner.submit_open_list(&self.lifecycle)
@@ -2953,15 +3010,15 @@ impl GpuContext {
     }
 
     pub(crate) fn alloc_rtv_slot(&self) -> Result<crate::descriptors::CpuSlot, GpuError> {
-        self.lifecycle.lock().unwrap().rtv_cpu.alloc()
+        self.lifecycle.lock().rtv_cpu.alloc()
     }
 
     pub(crate) fn free_rtv_slot(&self, slot: crate::descriptors::CpuSlot) {
-        self.lifecycle.lock().unwrap().rtv_cpu.free(slot);
+        self.lifecycle.lock().rtv_cpu.free(slot);
     }
 
-    pub(crate) fn is_fence_complete(&self, fence: u64) -> bool {
-        fence == 0 || self.inner.lock().unwrap().completed_fence() >= fence
+    pub(crate) fn is_fence_complete(&self, fence: u64) -> Result<bool, GpuError> {
+        Ok(self.inner.lock().completed_fence()? >= fence)
     }
 
     pub(crate) fn wait_for_fence_unlocked_check(&self, fence: u64) -> Result<(), GpuError> {
@@ -2977,7 +3034,7 @@ impl GpuContext {
         height_px: u32,
         scene: &RenderScene<'_>,
     ) -> Result<u64, GpuError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.acquire_and_begin_list(&self.lifecycle)?;
         if let Some(batch) = pre_batch {
             self.encode_batch_commands(&mut inner, &batch)?;
@@ -3095,11 +3152,39 @@ mod tests {
     use crate::{RenderTile, SceneColorSpace, ViewportParams};
 
     #[test]
+    fn removed_warp_device_rejects_fences_and_recreates() {
+        // D3D12 devices are per-process/adapter singletons. Never remove a device
+        // used by another GPU test, even when all tests use WARP.
+        const CHILD: &str = "INKSTONE_TEST_REMOVED_WARP_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "context::tests::removed_warp_device_rejects_fences_and_recreates"])
+                .env(CHILD, "1")
+                .env("INKSTONE_USE_WARP", "1")
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let ctx = GpuContext::new().unwrap();
+        {
+            let inner = ctx.inner.lock();
+            let device: ID3D12Device5 = inner.device.cast().unwrap();
+            unsafe { device.RemoveDevice(); }
+        }
+        assert!(ctx.check_device().is_err());
+        assert!(ctx.wait_for_fence(0).is_err());
+        assert!(ctx.wait_for_fence(1_000_000).is_err());
+        assert!(ctx.is_fence_complete(1).is_err());
+        drop(ctx);
+        GpuContext::new().unwrap().sync().unwrap();
+    }
+
+    #[test]
     fn canvas_can_follow_compute_at_a_ring_boundary() {
         let ctx = GpuContext::new().unwrap();
         ctx.sync().unwrap();
         {
-            let mut inner = ctx.inner.lock().unwrap();
+            let mut inner = ctx.inner.lock();
             let device = inner.device.clone();
             inner.upload_ring = UploadRingBuffer::new(&device, 4096).unwrap();
             inner.srv_uav_ring = ShaderVisibleRingHeap::new(&device, 16).unwrap();

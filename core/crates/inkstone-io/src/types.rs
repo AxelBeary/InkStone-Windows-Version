@@ -768,6 +768,8 @@ pub struct BrushProfile {
     pub flow_pressure_curve: f32,
     pub tilt_enabled: bool,
     pub smoothing: f32,
+    #[serde(default)]
+    pub prediction_ms: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charcoal_grain: Option<CharcoalGrain>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -793,6 +795,7 @@ impl BrushProfile {
                 flow_pressure_curve: 1.0,
                 tilt_enabled: false,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 charcoal_grain: None,
                 opacity_uses_pressure: None,
             },
@@ -812,6 +815,7 @@ impl BrushProfile {
                 flow_pressure_curve: 1.0,
                 tilt_enabled: false,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 charcoal_grain: None,
                 opacity_uses_pressure: None,
             },
@@ -831,6 +835,7 @@ impl BrushProfile {
                 flow_pressure_curve: 0.95,
                 tilt_enabled: false,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 charcoal_grain: None,
                 opacity_uses_pressure: None,
             },
@@ -850,6 +855,7 @@ impl BrushProfile {
                 flow_pressure_curve: 1.0,
                 tilt_enabled: true,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 charcoal_grain: None,
                 opacity_uses_pressure: None,
             },
@@ -869,6 +875,7 @@ impl BrushProfile {
                 flow_pressure_curve: 1.0,
                 tilt_enabled: true,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 charcoal_grain: None,
                 opacity_uses_pressure: None,
             },
@@ -959,5 +966,7 @@ pub struct BrushPreset {
     pub id: String,
     pub title: String,
     pub group: BrushPresetGroup,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
     pub recipe: BrushRecipe,
 }

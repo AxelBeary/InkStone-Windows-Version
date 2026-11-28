@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
     public StudioViewModel ViewModel { get; }
     private readonly ThemeSettings _themeSettings;
     private bool _isFullscreen;
+    private ReferenceImageWindow? _referenceImage;
 
     public MainWindow(StudioViewModel viewModel, bool runDemoStrokes = false)
     {
@@ -66,6 +67,7 @@ public sealed partial class MainWindow : Window
         ViewModel.RefreshTemplates(screenW, screenH);
 
         Studio.Initialize(ViewModel, this);
+        Studio.ReferenceImageRequested += ShowReferenceImage;
         Gallery.ViewModel = ViewModel;
 
         _themeSettings = ThemeSettings.CreateForWindowId(AppWindow.Id);
@@ -102,6 +104,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, args) => args.Cancel = !ViewModel.SaveDocumentSilent();
         Closed += (_, _) =>
         {
+            _referenceImage?.Close();
             _themeSettings.Changed -= OnSystemThemeChanged;
             Studio.CloseAllFloatingPanels();
             ViewModel.Dispose();
@@ -126,6 +129,7 @@ public sealed partial class MainWindow : Window
     {
         if (e.PropertyName == nameof(StudioViewModel.IsGalleryVisible) && ViewModel.IsGalleryVisible)
         {
+            _referenceImage?.Close();
             Studio.CloseAllFloatingPanels();
             Gallery.RefreshUI();
         }
@@ -497,19 +501,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void MenuPlaceImage_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = await RasterImagePicker.PickAsync(this);
+            if (file != null) ViewModel.PlaceImage(file.Path);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.RaiseNotification($"无法添加图片：{ex.Message}");
+        }
+    }
+
     private async Task ShowOpenFilePickerAsync()
     {
         var picker = new FileOpenPicker();
         InitializeWithWindow.Initialize(picker, SwapChainPanelInterop.GetWindowHandle(this));
         picker.FileTypeFilter.Add(".inkstone");
         picker.FileTypeFilter.Add(".psd");
-        picker.FileTypeFilter.Add(".png");
-        picker.FileTypeFilter.Add(".jpg");
-        picker.FileTypeFilter.Add(".jpeg");
-        picker.FileTypeFilter.Add(".tif");
-        picker.FileTypeFilter.Add(".tiff");
-        picker.FileTypeFilter.Add(".bmp");
-        picker.FileTypeFilter.Add(".webp");
+        RasterImagePicker.AddFileTypes(picker);
 
         var file = await picker.PickSingleFileAsync();
         if (file != null)
@@ -776,11 +787,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void MenuReferenceImage_Click(object sender, RoutedEventArgs e) => ShowReferenceImage();
+
+    private void ShowReferenceImage()
+    {
+        if (_referenceImage == null)
+        {
+            _referenceImage = new ReferenceImageWindow(this, WindowRootGrid.RequestedTheme);
+            _referenceImage.Closed += (_, _) => _referenceImage = null;
+        }
+        _referenceImage.Activate();
+    }
+
     private void MenuTheme_Click(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem { Tag: string tag } && Enum.TryParse<ElementTheme>(tag, out var theme))
         {
             WindowRootGrid.RequestedTheme = theme;
+            _referenceImage?.UpdateTheme(theme);
             ApplyTitleBarCaptionColors();
         }
     }

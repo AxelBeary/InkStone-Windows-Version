@@ -8,6 +8,8 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using InkStone.App.Controls;
 using InkStone.App.Models;
 using InkStone.App.Native;
@@ -29,6 +31,7 @@ public sealed partial class StudioView : UserControl
 
     private ColorStudioPanel? _colorPanel;
     private BrushStudioPanel? _brushStudioPanel;
+    private StrokeOptimizationPanel? _strokeOptimizationPanel;
     private GradientPanel? _gradientPanel;
     private LayersPanel? _layersPanel;
     private BrushLibraryPanel? _brushLibraryPanel;
@@ -44,6 +47,7 @@ public sealed partial class StudioView : UserControl
     private Window? _ownerWindow;
 
     public CanvasControl CanvasControl => Canvas;
+    public event Action? ReferenceImageRequested;
 
     public StudioView()
     {
@@ -63,12 +67,14 @@ public sealed partial class StudioView : UserControl
 
         _colorPanel = new ColorStudioPanel { ViewModel = viewModel };
         _brushStudioPanel = new BrushStudioPanel { ViewModel = viewModel };
+        _strokeOptimizationPanel = new StrokeOptimizationPanel(viewModel);
         _gradientPanel = new GradientPanel { ViewModel = viewModel };
         _layersPanel = new LayersPanel { ViewModel = viewModel };
         _brushLibraryPanel = new BrushLibraryPanel { ViewModel = viewModel };
 
         ColorPanelSlot.Content = _colorPanel;
         BrushStudioPanelSlot.Content = _brushStudioPanel;
+        StrokeOptimizationSlot.Content = _strokeOptimizationPanel;
         GradientPanelSlot.Content = _gradientPanel;
         LayersPanelSlot.Content = _layersPanel;
         BrushLibraryPanelSlot.Content = _brushLibraryPanel;
@@ -91,6 +97,39 @@ public sealed partial class StudioView : UserControl
         UpdateViewportReadouts();
     }
 
+    private void Canvas_DragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = e.AllowedOperations & DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "添加图片为图层";
+        e.Handled = true;
+    }
+
+    private async void Canvas_Drop(object sender, DragEventArgs e)
+    {
+        if (_viewModel == null || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.Handled = true;
+        var deferral = e.GetDeferral();
+        var project = _viewModel.ActiveProjectId;
+        var path = _viewModel.ActiveFilePath;
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            if (_viewModel.IsGalleryVisible || _viewModel.ActiveProjectId != project || _viewModel.ActiveFilePath != path) return;
+            var files = items.OfType<StorageFile>().Where(RasterImagePicker.Supports).ToList();
+            foreach (var file in files) _viewModel.PlaceImage(file.Path);
+            if (files.Count == 0) _viewModel.RaiseNotification("请拖入 PNG、JPEG、TIFF、BMP 或 WebP 图片");
+        }
+        catch (Exception ex)
+        {
+            _viewModel.RaiseNotification($"无法添加图片：{ex.Message}");
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         InspectorSplitter.CursorShape = InputSystemCursorShape.SizeWestEast;
@@ -100,7 +139,11 @@ public sealed partial class StudioView : UserControl
     private void ToolRailScroll_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         double availH = e.NewSize.Height;
-        bool compact = availH > 0 && availH < 435;
+        int children = ToolRailStack.Children.Count;
+        int dividers = ToolRailStack.Children.OfType<Rectangle>().Count();
+        double regularHeight = ToolRailScroll.Padding.Top + ToolRailScroll.Padding.Bottom
+            + (children - dividers) * 32 + dividers * 9 + Math.Max(0, children - 1) * 2;
+        bool compact = availH > 0 && availH < regularHeight;
         double btnH = compact ? 27.0 : 32.0;
         double divMargin = compact ? 2.0 : 4.0;
         ToolRailStack.Spacing = compact ? 1.0 : 2.0;
@@ -268,18 +311,8 @@ public sealed partial class StudioView : UserControl
                 IsHitTestVisible = false,
             };
 
-            var btn = new Button
-            {
-                Width = 36,
-                Height = 32,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(4),
-                BorderThickness = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                Content = CreateToolIcon(glyph),
-                Tag = tool,
-            };
+            var btn = CreateRailButton(CreateToolIcon(glyph));
+            btn.Tag = tool;
 
             string tip = $"{tool.Title()} ({tool.ShortcutKey()})";
             if (tool == InkTool.Bucket)
@@ -311,7 +344,28 @@ public sealed partial class StudioView : UserControl
             _toolIndicators[tool] = indicator;
             ToolRailStack.Children.Add(host);
         }
+
+        var reference = CreateRailButton(CreateToolIcon(((char)Symbol.Pictures).ToString()));
+        AutomationProperties.SetAutomationId(reference, "BtnReferenceImage");
+        AutomationProperties.SetName(reference, "参考图窗口");
+        ToolTipService.SetToolTip(reference, "打开参考图窗口");
+        reference.Click += (_, _) => ReferenceImageRequested?.Invoke();
+        var referenceHost = new Grid { Width = 44, Height = 32 };
+        referenceHost.Children.Add(reference);
+        ToolRailStack.Children.Add(referenceHost);
     }
+
+    private static Button CreateRailButton(IconElement icon) => new()
+    {
+        Width = 36,
+        Height = 32,
+        Padding = new Thickness(0),
+        CornerRadius = new CornerRadius(4),
+        BorderThickness = new Thickness(0),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        Content = icon,
+    };
 
     private void SyncToolRailSelection()
     {
@@ -365,10 +419,8 @@ public sealed partial class StudioView : UserControl
 
         TabToolItem.Text = _viewModel.ActiveTool == InkTool.Gradient ? "渐变" : "笔刷设置";
 
-        if (_viewModel.UpperInspectorTabIndex == 0 && !TabColorItem.IsSelected)
-            UpperSelectorBar.SelectedItem = TabColorItem;
-        else if (_viewModel.UpperInspectorTabIndex == 1 && !TabToolItem.IsSelected)
-            UpperSelectorBar.SelectedItem = TabToolItem;
+        var upperTab = UpperSelectorBar.Items[_viewModel.UpperInspectorTabIndex];
+        if (UpperSelectorBar.SelectedItem != upperTab) UpperSelectorBar.SelectedItem = upperTab;
 
         if (_viewModel.LowerInspectorTabIndex == 0 && !TabLayersItem.IsSelected)
             LowerSelectorBar.SelectedItem = TabLayersItem;
@@ -381,7 +433,8 @@ public sealed partial class StudioView : UserControl
     }
 
     private StudioPanelKind CurrentUpperKind() =>
-        UpperSelectorBar.SelectedItem == TabColorItem ? StudioPanelKind.Color : StudioPanelKind.Parameters;
+        UpperSelectorBar.SelectedItem == TabStrokeItem ? StudioPanelKind.StrokeOptimization :
+        UpperSelectorBar.SelectedItem == TabToolItem ? StudioPanelKind.Parameters : StudioPanelKind.Color;
 
     private StudioPanelKind CurrentLowerKind() =>
         LowerSelectorBar.SelectedItem == TabLibraryItem ? StudioPanelKind.Library : StudioPanelKind.Layers;
@@ -389,14 +442,13 @@ public sealed partial class StudioView : UserControl
     private void UpdatePanelSlotVisibility()
     {
         if (_viewModel == null) return;
-        bool isColorTab = UpperSelectorBar.SelectedItem == TabColorItem;
-        bool isGradient = !isColorTab && _viewModel.ActiveTool == InkTool.Gradient;
-        bool upperDetached = isColorTab
-            ? _floatingWindows.ContainsKey(StudioPanelKind.Color)
-            : (!isGradient && _floatingWindows.ContainsKey(StudioPanelKind.Parameters));
+        var upperKind = CurrentUpperKind();
+        bool isGradient = upperKind == StudioPanelKind.Parameters && _viewModel.ActiveTool == InkTool.Gradient;
+        bool upperDetached = !isGradient && _floatingWindows.ContainsKey(upperKind);
 
-        ColorPanelSlot.Visibility = (isColorTab && !upperDetached) ? Visibility.Visible : Visibility.Collapsed;
-        BrushStudioPanelSlot.Visibility = (!isColorTab && !isGradient && !upperDetached) ? Visibility.Visible : Visibility.Collapsed;
+        ColorPanelSlot.Visibility = upperKind == StudioPanelKind.Color && !upperDetached ? Visibility.Visible : Visibility.Collapsed;
+        BrushStudioPanelSlot.Visibility = upperKind == StudioPanelKind.Parameters && !isGradient && !upperDetached ? Visibility.Visible : Visibility.Collapsed;
+        StrokeOptimizationSlot.Visibility = upperKind == StudioPanelKind.StrokeOptimization && !upperDetached ? Visibility.Visible : Visibility.Collapsed;
         GradientPanelSlot.Visibility = isGradient ? Visibility.Visible : Visibility.Collapsed;
         UpperDetachedNotice.Visibility = upperDetached ? Visibility.Visible : Visibility.Collapsed;
         DetachUpperButton.IsEnabled = !isGradient && !upperDetached;
@@ -426,6 +478,7 @@ public sealed partial class StudioView : UserControl
         {
             StudioPanelKind.Color => DetachFromSlot(ColorPanelSlot, _colorPanel),
             StudioPanelKind.Parameters => DetachFromSlot(BrushStudioPanelSlot, _brushStudioPanel),
+            StudioPanelKind.StrokeOptimization => DetachFromSlot(StrokeOptimizationSlot, _strokeOptimizationPanel),
             StudioPanelKind.Layers => DetachFromSlot(LayersPanelSlot, _layersPanel),
             StudioPanelKind.Library => DetachFromSlot(BrushLibraryPanelSlot, _brushLibraryPanel),
             _ => null,
@@ -471,6 +524,10 @@ public sealed partial class StudioView : UserControl
             case StudioPanelKind.Parameters:
                 BrushStudioPanelSlot.Content = content ?? _brushStudioPanel;
                 UpperSelectorBar.SelectedItem = TabToolItem;
+                break;
+            case StudioPanelKind.StrokeOptimization:
+                StrokeOptimizationSlot.Content = content ?? _strokeOptimizationPanel;
+                UpperSelectorBar.SelectedItem = TabStrokeItem;
                 break;
             case StudioPanelKind.Layers:
                 LayersPanelSlot.Content = content ?? _layersPanel;
@@ -550,9 +607,9 @@ public sealed partial class StudioView : UserControl
 
     private void UpperSelectorBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (_viewModel != null)
+        if (_viewModel != null && sender.SelectedItem is { } selected)
         {
-            _viewModel.UpperInspectorTabIndex = sender.SelectedItem == TabColorItem ? 0 : 1;
+            _viewModel.UpperInspectorTabIndex = sender.Items.IndexOf(selected);
         }
         UpdatePanelSlotVisibility();
     }

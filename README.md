@@ -7,7 +7,7 @@
 **砚绘 · 为 Windows 11 打造的原生数字绘画应用**<br />
 38 波段光谱颜料混色 · Direct3D 12 绘画引擎 · WinUI 3 工作区
 
-[![Release v1.0.1](https://img.shields.io/badge/Release-v1.0.1-2563eb?style=flat-square)](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.0.1)
+[![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0-2563eb?style=flat-square)](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.1.0)
 [![Windows 11 x64](https://img.shields.io/badge/Windows%2011-24H2%2B%20%C2%B7%20x64-111827?style=flat-square)](#下载与安装)
 [![WinUI 3 and Direct3D 12](https://img.shields.io/badge/WinUI%203-Direct3D%2012-0078d4?style=flat-square)](#从源码构建与验证)
 [![MIT License](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](LICENSE)
@@ -22,15 +22,19 @@
 
 ## 下载与安装
 
-**[下载 v1.0.1 Windows x64 安装包](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.0.1/InkStone-1.0.1-Windows-x64-Setup.exe)** · [发行说明与 SHA-256](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.0.1)
+**[下载 v1.1.0 Windows x64 安装包](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.0/InkStone-1.1.0-Windows-x64-Setup.exe)** · [SHA-256 校验文件](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.0/InkStone-1.1.0-Windows-x64-Setup.exe.sha256) · [发行说明](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.1.0)
 
-1. 双击 `InkStone-1.0.1-Windows-x64-Setup.exe`，按安装向导选择目录和桌面快捷方式。
+1. 双击 `InkStone-1.1.0-Windows-x64-Setup.exe`，按安装向导选择目录和桌面快捷方式。
 2. 从「开始」菜单打开 **InkStone Windows Version**。更新时运行新版安装包即可。可在 Windows 的「已安装的应用」中卸载。
 
 需要 **Windows 11 24H2 或更高版本、x64 处理器**，建议使用支持 **Direct3D 12 Feature Level 12_0** 的 GPU 和最新驱动。安装按当前用户完成，包含 .NET 和 Windows App SDK 运行时。作品库保存于 `%LOCALAPPDATA%\InkStone`，卸载会保留作品。
 
 > [!NOTE]
-> v1.0.1 安装包未进行 Authenticode 签名，Windows SmartScreen 可能会提示发布者未知。发行页提供 SHA-256 文件供核对。
+> v1.1.0 安装包未进行 Authenticode 签名，Windows SmartScreen 可能会提示发布者未知。要核对下载文件，可在下载目录运行以下 PowerShell 命令。结果应与上方校验文件中的 SHA-256 一致，字母大小写不影响比对。
+>
+> ```powershell
+> (Get-FileHash .\InkStone-1.1.0-Windows-x64-Setup.exe -Algorithm SHA256).Hash
+> ```
 
 ## 界面预览
 
@@ -55,18 +59,23 @@
 | 素描 | 2H 结构铅笔、石墨铅笔、6B 石墨侧锋 |
 | 质感 | 软炭条、干粉彩、干扫鬃毛 |
 
-默认 **19 号笔刷（19 px）** 可用钝三角宽边铺面、用尖角切边。大小、流量和不透明度的压感可独立设置，并可把调好的参数存为新笔刷。Windows Ink 笔输入支持压力与倾角。精密触控板支持双指平移、捏合缩放，能提供双指角度的设备还可旋转画布。
+默认 **19 号笔刷（19 px）** 可用钝三角宽边铺面、用尖角切边。大小、流量和不透明度的压感可独立设置，并可把调好的参数存为新笔刷。Windows Ink 数位笔使用独立输入线程，保留压力、倾角和短笔划的历史采样。在右侧「笔迹优化」标签页可分别开启自适应平滑和 1–24 毫秒笔迹预测，两项默认关闭。精密触控板支持双指平移、捏合缩放，能提供双指角度的设备还可绕视口中心旋转画布。
 
 ### 图层、色彩与工作区
 
+- **导入图片为图层**。从「文件 → 添加图片为图层」选择图片，或将文件拖到画布。每张图片单独成层，可撤销。大图会等比缩小并居中。
+- **参考图窗口**。点击左侧放大镜下方的参考图按钮，或选择「视图 → 参考图窗口」。用左上角的文件夹导入图片，点击空心图钉可让窗口置顶，图钉会变为实心。触摸板双指捏合可缩放，放大后可双指平移。点右上角的 × 关闭窗口或退出应用后，下次打开都会恢复上次的图片。左上角的垃圾桶只清除参考图副本，原文件仍然保留。
+- **笔刷库**。可批量导入 Photoshop 的 ABR、Clip Studio Paint 的 SUT 和 Procreate 的 BRUSH、BRUSHSET。导入器会将可识别的大小、形状和间距等属性映射到砚绘笔刷，纹理和自定义动态的效果可能与原作不同。自定义笔刷可以移动到多级文件夹。搜索支持笔刷名称和文件夹路径。大量笔刷按可见区域加载。
 - **图层与蒙版**。使用图层组、剪切蒙版、透明像素锁定和 13 种混合模式。用黑白灰在图层蒙版上调整可见范围。
 - **选区与变换**。支持套索、魔棒、羽化和自由变换。可移动、缩放、旋转或翻转选区内像素和活动图层。
 - **检查器**。颜色、图层及笔刷面板可脱离侧栏成为浮窗。色彩面板提供色环、HSB、RGB、HSL 和 Lab。界面支持浅色、深色与 Windows 高对比度。
 - **作品库**。支持模板与作品堆叠。可用密码和可选的 Windows Hello 在应用内锁定作品。磁盘上的画稿与缩略图仍以原格式存储。
 
+画稿存在修改时，画室会在空闲时定期创建单独的恢复副本。发生显卡设备移除后，画室会重新创建设备并尝试载入最近的恢复副本。两次快照之间的修改可能需要重画。
+
 ### 画稿与导出
 
-可打开 `.inkstone` v1–v3，保存为 v3，保留图层、蒙版和混合模式。可导出 PNG、JPEG、TIFF、WebP 或 BMP，前四种会附带文档的 ICC 配置。PSD 支持导入 8 位 RGB 或灰度的原始及 PackBits 图层。部分 PSD 可回退到内嵌合成图。Windows 版已测试 Swift v3 蒙版表示，仍待在真实 Mac 上复测完整的跨平台编辑往返。
+可打开 `.inkstone` v1–v3。无图层蒙版的画稿保存为 v2，含蒙版的画稿保存为 v3。可导出 PNG、JPEG、TIFF、WebP 或 BMP，前四种会附带文档的 ICC 配置。PSD 支持导入 8 位 RGB 或灰度的原始及 PackBits 图层。部分 PSD 可回退到内嵌合成图。Windows 版已测试 Swift v3 蒙版表示，仍待在真实 Mac 上复测完整的跨平台编辑往返。
 
 ## 常用快捷键
 
@@ -90,6 +99,8 @@
 画稿采用 256 × 256 的稀疏瓦片，复制图层时可共享像素存储。落笔仅修改触及的瓦片，空闲画布停止提交帧。原生界面与 Rust 引擎的边界见[架构说明](docs/ARCHITECTURE.md)。
 
 ## 从源码构建与验证
+
+要构建与已发布安装包对应的版本，请使用 [v1.1.0 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.1.0)。
 
 需要 PowerShell 7、.NET SDK 10.0.301+、Rust 1.94+（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows 11 SDK 10.0.26100.0（含 `dxc.exe`）。构建安装包还需 Inno Setup 6，并将 `ISCC.exe` 加入 `PATH` 或传给 `-InnoCompiler`。
 

@@ -13,6 +13,7 @@ public enum StudioPanelKind
     Parameters = 1,
     Layers = 2,
     Library = 3,
+    StrokeOptimization = 4,
 }
 
 public enum ColorPickerMode
@@ -30,6 +31,7 @@ public static class StudioLabels
     {
         StudioPanelKind.Color => "颜色",
         StudioPanelKind.Parameters => "笔刷设置",
+        StudioPanelKind.StrokeOptimization => "笔迹优化",
         StudioPanelKind.Layers => "图层",
         StudioPanelKind.Library => "笔刷库",
         _ => string.Empty,
@@ -39,6 +41,7 @@ public static class StudioLabels
     {
         StudioPanelKind.Library => (342, 440),
         StudioPanelKind.Parameters => (320, 560),
+        StudioPanelKind.StrokeOptimization => (296, 300),
         StudioPanelKind.Color => (296, 440),
         StudioPanelKind.Layers => (296, 380),
         _ => (300, 400),
@@ -395,6 +398,7 @@ public sealed class BrushPresetModel
     public string Id { get; init; } = string.Empty;
     public string Title { get; set; } = string.Empty;
     public InkBrushPresetGroup Group { get; init; }
+    public string Folder { get; set; } = string.Empty;
     public InkBrushFamily Family { get; init; }
     public float Size { get; init; }
     public float Opacity { get; init; } = 1f;
@@ -578,6 +582,12 @@ public sealed class WorkspaceStateModel
 {
     [JsonPropertyName("currentBrush")]
     public string CurrentBrush { get; set; } = "nineteen";
+
+    [JsonPropertyName("brushSmoothing")]
+    public float? BrushSmoothing { get; set; }
+
+    [JsonPropertyName("brushPredictionMs")]
+    public byte? BrushPredictionMs { get; set; }
 
     [JsonPropertyName("foregroundHex")]
     public string ForegroundHex { get; set; } = "#364D56";

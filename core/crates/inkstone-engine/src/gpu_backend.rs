@@ -384,7 +384,10 @@ pub trait GpuBackend: Send + Sync + 'static {
     ) -> InkResult<Vec<u8>>;
 
     // SwapChainPanel presentation (G-Sync / VRR safe)
-    fn attach_swap_chain_panel(
+    /// # Safety
+    /// A non-null pointer must be a live SwapChainPanel IUnknown for the duration
+    /// of the call. Attach on the panel's owning UI thread.
+    unsafe fn attach_swap_chain_panel(
         &self,
         panel_unknown: *mut c_void,
         width_px: u32,

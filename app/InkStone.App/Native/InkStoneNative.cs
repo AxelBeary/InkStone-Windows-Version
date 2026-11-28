@@ -9,7 +9,7 @@ namespace InkStone.App.Native;
 public static unsafe partial class InkStoneNative
 {
     public const string DllName = "inkstone_core.dll";
-    public const uint ExpectedAbiVersion = 2;
+    public const uint ExpectedAbiVersion = 3;
 
     // 1. ABI Version, Errors & Memory Deallocation
     [LibraryImport(DllName)]
@@ -66,6 +66,18 @@ public static unsafe partial class InkStoneNative
 
     [LibraryImport(DllName)]
     public static partial InkStatus inkstone_engine_get_gpu_info(nint engine, out nint outJson);
+
+    [LibraryImport(DllName)]
+    internal static partial InkStatus inkstone_engine_check_device(nint engine);
+
+    [LibraryImport(DllName)]
+    internal static partial InkStatus inkstone_doc_capture_recovery(nint engine, ulong knownRevision, out nint snapshot, out ulong revision);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial InkStatus inkstone_doc_write_recovery(nint snapshot, string path);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial InkStatus inkstone_doc_restore_recovery(nint engine, string path);
 
     [LibraryImport(DllName)]
     public static partial InkStatus inkstone_engine_trim_memory(nint engine, byte underPressure);
@@ -128,6 +140,9 @@ public static unsafe partial class InkStoneNative
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     public static partial InkStatus inkstone_doc_import_file(nint engine, string utf8Path);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial InkStatus inkstone_doc_place_image(nint engine, string utf8Path);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     public static partial InkStatus inkstone_doc_save(nint engine, string utf8Path);
@@ -612,6 +627,9 @@ public static unsafe partial class InkStoneNative
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     public static partial InkStatus inkstone_presets_rename_custom(nint lib, string utf8PresetId, string utf8Title);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial InkStatus inkstone_presets_move_custom(nint lib, string utf8PresetId, string utf8Folder);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     public static partial InkStatus inkstone_presets_delete_custom(nint lib, string utf8PresetId);

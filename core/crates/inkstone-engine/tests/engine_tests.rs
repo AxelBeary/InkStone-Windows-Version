@@ -832,6 +832,36 @@ fn d3d12_layers_masks_and_merges() {
 // ============================================================================
 
 #[test]
+fn placing_an_image_fits_the_canvas_and_preserves_the_edited_mask() {
+    let mut eng = Engine::new(SoftwareGpu::new(), 32, 32).unwrap();
+    let original = eng.doc.active;
+    eng.create_layer_mask(LayerMaskSource::White).unwrap();
+    let before = eng.past.len();
+    let dir = temp_dir("place_image");
+    let file = dir.join("参考色.png");
+    let pixels = [128, 0, 0, 128].repeat(64 * 16);
+    std::fs::write(&file, inkstone_io::encode_png_bytes(&pixels, 64, 16, 72).unwrap()).unwrap();
+    eng.place_image_file(&file).unwrap();
+    let placed = eng.doc.active;
+    assert_ne!(placed, original);
+    assert_eq!(eng.doc.layers[&placed].info.name, "参考色");
+    assert!(!eng.doc.editing_mask());
+    assert_eq!(eng.past.len(), before + 1);
+    let layer = eng.to_io_document().unwrap();
+    let tile = layer.layers[&placed].tiles.values().next().unwrap().to_vec();
+    assert_eq!(pixel_at(&tile, TILE_SIDE as u32, 16, 11)[3], 0);
+    assert_eq!(pixel_at(&tile, TILE_SIDE as u32, 16, 12)[3], 128);
+    assert_eq!(pixel_at(&tile, TILE_SIDE as u32, 31, 19)[3], 128);
+    assert_eq!(pixel_at(&tile, TILE_SIDE as u32, 16, 20)[3], 0);
+    eng.undo().unwrap();
+    assert_eq!(eng.doc.active, original);
+    assert!(eng.doc.editing_mask());
+    assert!(eng.place_image_file(&dir.join("missing.png")).is_err());
+    assert_eq!(eng.past.len(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn wand_drag_previews_use_the_original_selection_and_commit_once() {
     let mut eng = Engine::new(SoftwareGpu::new(), 8, 8).unwrap();
     let mut rgba = vec![255u8; 8 * 8 * 4];

@@ -1202,6 +1202,26 @@ impl<G: GpuBackend> Engine<G> {
         h: u32,
         origin: Option<(i32, i32, u32, u32)>,
     ) -> InkResult<()> {
+        self.insert_image_pixels(rgba_pixels, w, h, origin, None)
+    }
+
+    pub fn place_image_file(&mut self, path: &std::path::Path) -> InkResult<()> {
+        let pixels = inkstone_io::image_io::read_layer_image(
+            path, self.doc.width as u32, self.doc.height as u32,
+            crate::io_bridge::to_io_color_space(self.doc.color_space),
+        )?;
+        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("图片");
+        self.insert_image_pixels(&pixels, pixels.width(), pixels.height(), None, Some(name))
+    }
+
+    fn insert_image_pixels(
+        &mut self,
+        rgba_pixels: &[u8],
+        w: u32,
+        h: u32,
+        origin: Option<(i32, i32, u32, u32)>,
+        image_layer_name: Option<&str>,
+    ) -> InkResult<()> {
         if w == 0 || h == 0 || rgba_pixels.len() != (w as usize) * (h as usize) * 4 {
             return Err(InkError::InvalidArg("粘贴图像像素尺寸无效".into()));
         }
@@ -1216,7 +1236,7 @@ impl<G: GpuBackend> Engine<G> {
         };
         let rect = RectF::new(x as f32, y as f32, w as f32, h as f32);
         let mut batch = self.gpu.begin_batch()?;
-        let mut layer = Layer::new(LayerInfo::new("粘贴图层", LayerKind::Paint));
+        let mut layer = Layer::new(LayerInfo::new(image_layer_name.unwrap_or("粘贴图层"), LayerKind::Paint));
         let keys = tile_keys_in_rect(rect, self.doc.bounds());
         for key in keys {
             let out = self.gpu.alloc_tile()?;
@@ -1246,11 +1266,12 @@ impl<G: GpuBackend> Engine<G> {
             )?;
         }
 
-        if self.doc.editing_mask() {
+        if image_layer_name.is_none() && self.doc.editing_mask() {
             return self.paste_into_layer_mask(&layer.tiles);
         }
         let layer_id = layer.info.id;
-        self.change("粘贴", layer.tiles.len() * TILE_BYTES, |doc| {
+        let label = if image_layer_name.is_some() { "添加图片" } else { "粘贴" };
+        self.change(label, layer.tiles.len() * TILE_BYTES, |doc| {
             let parent = if doc.layers[&doc.active].info.kind == LayerKind::Group {
                 Some(doc.active)
             } else {
@@ -1267,6 +1288,7 @@ impl<G: GpuBackend> Engine<G> {
             doc.layers.insert(layer_id, layer);
             doc.active = layer_id;
         })?;
+        self.solo_mask = false;
         self.mask = None;
         self.bump_mask_id();
         self.mark_canvas_dirty();

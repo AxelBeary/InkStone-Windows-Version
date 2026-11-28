@@ -315,6 +315,24 @@ fn native_v3_masks_and_large_33_layer_dedup_and_v1_compat() {
 }
 
 #[test]
+fn snapshot_saver_survives_a_panicking_completion_callback() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("after-panic.inkstone");
+    let saver = SnapshotSaver::new();
+    let doc = PaintingDocument::blank(64, 64, false, CanvasColorSpace::SRgb, 144).unwrap();
+    let (started, received) = std::sync::mpsc::channel();
+    saver.enqueue(doc.clone(), path.clone(), Some(Box::new(move |_| {
+        started.send(()).unwrap();
+        panic!("callback failed");
+    })));
+    received.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let (done, result) = std::sync::mpsc::channel();
+    saver.enqueue(doc, path, Some(Box::new(move |r| done.send(r.is_ok()).unwrap())));
+    assert!(result.recv_timeout(std::time::Duration::from_secs(5)).unwrap());
+    saver.flush().unwrap();
+}
+
+#[test]
 fn snapshot_saver_coalesces_and_flushes() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("async.inkstone");
@@ -793,6 +811,9 @@ fn library_presets_templates_and_workspace_persistence() {
     recipe.size = 42.0;
     let custom = recovered_lib.add_custom_preset("我的厚涂", recipe).unwrap();
     assert_eq!(custom.group, BrushPresetGroup::Custom);
+    assert!(custom.folder.is_empty());
+    recovered_lib.move_custom_preset(&custom.id, " 素描 / 铅笔 ").unwrap();
+    assert_eq!(recovered_lib.preset(&custom.id).unwrap().folder, "素描/铅笔");
     let renamed = recovered_lib
         .rename_custom_preset(&custom.id, "改名厚涂")
         .unwrap();

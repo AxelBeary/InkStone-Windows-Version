@@ -347,7 +347,12 @@ pub struct StrokeSampler {
     profile: BrushProfile,
     previous: Option<Sample>,
     initial_sample: Option<Sample>,
-    smoothed_point: Option<PointF>,
+    // Motion estimates are in document pixels/second, using sensor timestamps.
+    last_raw: Option<Sample>,
+    velocity: PointF,
+    last_velocity: PointF,
+    prediction_velocity: PointF,
+    view_scale: f32,
     last_dab_time: Option<f64>,
     remaining: f64,
     last_angle: f32,
@@ -362,11 +367,19 @@ impl StrokeSampler {
             profile,
             previous: None,
             initial_sample: None,
-            smoothed_point: None,
+            last_raw: None,
+            velocity: PointF::ZERO,
+            last_velocity: PointF::ZERO,
+            prediction_velocity: PointF::ZERO,
+            view_scale: 1.0,
             last_dab_time: None,
             remaining: 0.0,
             last_angle: 0.0,
         }
+    }
+
+    pub(crate) fn set_view_scale(&mut self, zoom: f32) {
+        self.view_scale = zoom.clamp(0.0125, 32.0);
     }
 
     pub fn last_angle(&self) -> f32 {
@@ -474,7 +487,7 @@ impl StrokeSampler {
     pub fn input(&mut self, s: Sample) -> Vec<Dab> {
         let Some(start) = self.previous else {
             self.previous = Some(s);
-            self.smoothed_point = Some(s.point);
+            self.last_raw = Some(s);
             if self.tool == Tool::Brush
                 && self.profile.follow_direction
                 && self
@@ -494,20 +507,76 @@ impl StrokeSampler {
         end.pressure =
             start.pressure + (s.pressure - start.pressure) * (1.0 - (-dt / 0.006).exp()) as f32;
 
-        if self.tool == Tool::Brush && self.profile.smoothing > 0.001 {
-            let tau = 0.004 + (self.profile.smoothing as f64) * 0.055;
-            let alpha = (1.0 - (-dt / tau).exp()) as f32;
-            let prev = self.smoothed_point.unwrap_or(start.point);
-            let next = PointF::new(
-                prev.x + (s.point.x - prev.x) * alpha,
-                prev.y + (s.point.y - prev.y) * alpha,
-            );
-            self.smoothed_point = Some(next);
-            end.point = next;
-        } else {
-            self.smoothed_point = Some(end.point);
+        if self.tool == Tool::Brush && (self.profile.smoothing > 0.0 || self.profile.prediction_ms > 0) {
+            end.point = self.track_motion(s, start.point);
+        }
+        self.segment(start, end)
+    }
+
+    fn track_motion(&mut self, s: Sample, previous: PointF) -> PointF {
+        let last = self.last_raw.replace(s).unwrap_or(s);
+        let dt = (s.time - last.time) as f32;
+        self.prediction_velocity = PointF::ZERO;
+        if dt <= 0.0 && last.point == s.point {
+            self.last_velocity = PointF::ZERO;
+            return previous;
+        }
+        if !(0.0001..=0.1).contains(&dt) {
+            self.velocity = PointF::ZERO;
+            self.last_velocity = PointF::ZERO;
+            return s.point;
         }
 
+        let v = PointF::new((s.point.x - last.point.x) / dt, (s.point.y - last.point.y) / dt);
+        if self.profile.prediction_ms > 0 {
+            // Require two agreeing segments. Reduce lead at a bend or when slowing down.
+            let old_speed = self.last_velocity.x.hypot(self.last_velocity.y);
+            let speed = v.x.hypot(v.y);
+            if old_speed > 0.0 && speed * self.view_scale > 12.0 {
+                let cosine = (v.x * self.last_velocity.x + v.y * self.last_velocity.y) / (speed * old_speed);
+                let gain = ((cosine - 0.5) * 2.0).clamp(0.0, 1.0) * (old_speed / speed).min(1.0);
+                self.prediction_velocity = PointF::new(v.x * gain, v.y * gain);
+            }
+            self.last_velocity = v;
+        }
+
+        let strength = self.profile.smoothing;
+        if strength <= 0.0 {
+            return s.point;
+        }
+
+        // Casiez et al., 1€ Filter (CHI 2012). Use a shared cutoff for both axes
+        // so rotating the canvas does not change the feel of the filter.
+        let alpha = |cutoff_hz: f32| {
+            let r = std::f32::consts::TAU * cutoff_hz * dt;
+            r / (1.0 + r)
+        };
+        let a = alpha(1.0);
+        self.velocity.x += a * (v.x - self.velocity.x);
+        self.velocity.y += a * (v.y - self.velocity.y);
+        let speed = self.velocity.x.hypot(self.velocity.y) * self.view_scale;
+        let min_cutoff = 1.0 / (0.012 + 0.54 * strength * strength);
+        let a = alpha(min_cutoff + 0.09 * speed);
+        PointF::new(previous.x + a * (s.point.x - previous.x), previous.y + a * (s.point.y - previous.y))
+    }
+
+    pub(crate) fn predicted_dabs(&self) -> Vec<Dab> {
+        let Some(start) = self.previous else { return Vec::new() };
+        let v = self.prediction_velocity;
+        let speed = v.x.hypot(v.y);
+        if speed == 0.0 {
+            return Vec::new();
+        }
+        // Cap work at one GPU batch (spacing >= 0.55 px), and the visible lead at 24 DIPs.
+        let horizon = (self.profile.prediction_ms as f32 * 0.001)
+            .min(24.0 / self.view_scale.max(1.0) / speed);
+        let mut end = start;
+        end.point = PointF::new(start.point.x + v.x * horizon, start.point.y + v.y * horizon);
+        end.time += horizon as f64;
+        self.clone().segment(start, end)
+    }
+
+    fn segment(&mut self, start: Sample, end: Sample) -> Vec<Dab> {
         let distance = ((end.point.x - start.point.x) as f64)
             .hypot((end.point.y - start.point.y) as f64);
         self.previous = Some(end);
@@ -549,7 +618,7 @@ impl StrokeSampler {
                 ],
                 time: start.time + (end.time - start.time) * t,
                 roll: start.roll + roll_delta * ft,
-                is_eraser: s.is_eraser,
+                is_eraser: end.is_eraser,
             };
             let elapsed = clamp_f64(
                 sample.time - self.last_dab_time.unwrap_or(start.time),
@@ -567,10 +636,27 @@ impl StrokeSampler {
     }
 
     pub fn finish(&mut self) -> Vec<Dab> {
+        // Release follows the measured tip, even when the low-pass filter was trailing it.
+        if self.tool == Tool::Brush && self.profile.smoothing > 0.0 {
+            if let (Some(start), Some(raw)) = (self.previous, self.last_raw) {
+                if start.point.distance(raw.point) > 0.0001 {
+                    let end = Sample { point: raw.point, ..start };
+                    let mut dabs = self.segment(start, end);
+                    if dabs.last().is_none_or(|d| PointF::new(d.shape[0], d.shape[1]).distance(end.point) > 0.25) {
+                        dabs.push(self.dab(end, self.last_angle, 0.00001));
+                    }
+                    return dabs;
+                }
+            }
+        }
         self.resolve_start(0.0)
     }
 
-    pub fn air_hold(&mut self, s: Sample, elapsed: f64) -> Vec<Dab> {
+    pub fn air_hold(&mut self, mut s: Sample, elapsed: f64) -> Vec<Dab> {
+        self.prediction_velocity = PointF::ZERO;
+        if self.tool == Tool::Brush && self.profile.smoothing > 0.0 {
+            if let Some(prev) = self.previous { s.point = prev.point; }
+        }
         let mut dabs = self.resolve_start(0.0);
         let dt = elapsed.clamp(0.0, 0.06);
         let prev_time = self.previous.map(|p| p.time).unwrap_or(s.time);

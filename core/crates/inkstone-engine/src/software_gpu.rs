@@ -1097,7 +1097,7 @@ impl GpuBackend for SoftwareGpu {
         Ok(out)
     }
 
-    fn attach_swap_chain_panel(
+    unsafe fn attach_swap_chain_panel(
         &self,
         _panel_unknown: *mut c_void,
         _width_px: u32,

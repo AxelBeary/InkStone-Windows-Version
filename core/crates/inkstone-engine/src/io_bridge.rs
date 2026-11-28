@@ -298,7 +298,9 @@ impl<G: GpuBackend> Engine<G> {
             self.apply_transform()?;
         }
         if format == ExportImageFormat::Inkstone {
-            return self.save_inkstone(path);
+            // An exported copy must not change the recovery baseline of the open project.
+            write_inkstone(&self.to_io_document()?, path)?;
+            return Ok(());
         }
         let w = self.doc.width as u32;
         let h = self.doc.height as u32;

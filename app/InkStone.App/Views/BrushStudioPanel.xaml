@@ -191,26 +191,13 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Spacing="2">
-                        <Grid>
-                            <TextBlock Text="流量" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
-                            <TextBlock x:Name="FlowValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </Grid>
-                        <Slider x:Name="FlowSlider" Minimum="1" Maximum="100" ValueChanged="OnFlowChanged" AutomationProperties.Name="流量" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Spacing="2">
-                        <Grid>
-                            <TextBlock Text="平滑度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
-                            <TextBlock x:Name="SmoothingValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </Grid>
-                        <Slider x:Name="SmoothingSlider" Minimum="0" Maximum="100" ValueChanged="OnSmoothingChanged" AutomationProperties.Name="平滑度" />
-                    </StackPanel>
-                </Grid>
+                <StackPanel Spacing="2">
+                    <Grid>
+                        <TextBlock Text="流量" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                        <TextBlock x:Name="FlowValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                    </Grid>
+                    <Slider x:Name="FlowSlider" Minimum="1" Maximum="100" ValueChanged="OnFlowChanged" AutomationProperties.Name="流量" />
+                </StackPanel>
 
                 <!-- Charcoal Grain Controls (Visible when TipShape == Grain) -->
                 <Grid x:Name="GrainControlsPanel" Visibility="Collapsed" ColumnSpacing="10">

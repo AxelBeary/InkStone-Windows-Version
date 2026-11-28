@@ -1,7 +1,9 @@
 use std::ffi::c_void;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::thread::{self, ThreadId};
 use std::sync::Arc;
 
-use windows::core::{Interface, IUnknown, HRESULT, Owned};
+use windows::core::{AgileReference, Interface, IUnknown, HRESULT};
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -40,14 +42,14 @@ pub struct IWinUi3SwapChainPanelNative_Vtbl {
 }
 
 struct FrameLatency {
-    event: Owned<HANDLE>,
+    event: OwnedHandle,
     ready: bool,
 }
 
 impl FrameLatency {
     fn wait(&mut self, timeout_ms: u32) -> Result<bool, GpuError> {
         if !self.ready {
-            match unsafe { WaitForSingleObjectEx(*self.event, timeout_ms, false) } {
+            match unsafe { WaitForSingleObjectEx(HANDLE(self.event.as_raw_handle()), timeout_ms, false) } {
                 WAIT_OBJECT_0 => self.ready = true,
                 WAIT_TIMEOUT => return Ok(false),
                 _ => return Err(GpuError::from_hresult("WaitForSingleObjectEx", windows::core::Error::from_win32())),
@@ -60,7 +62,8 @@ impl FrameLatency {
 /// G-Sync / VRR-safe `CreateSwapChainForComposition` presenter bound to WinUI 3 `SwapChainPanel`.
 pub struct SwapChainPresenter {
     gpu: Arc<GpuContext>,
-    panel: IWinUi3SwapChainPanelNative,
+    panel: AgileReference<IUnknown>,
+    panel_thread: ThreadId,
     swap_chain2: IDXGISwapChain2,
     swap_chain3: IDXGISwapChain3,
     latency: FrameLatency,
@@ -73,10 +76,12 @@ pub struct SwapChainPresenter {
     dpi_scale_y: f32,
 }
 
-unsafe impl Send for SwapChainPresenter {}
 
 impl SwapChainPresenter {
     /// Attaches a WinUI 3 `SwapChainPanel` (`IUnknown*`) using G-Sync-safe composition flags.
+    /// # Safety
+    /// A non-null pointer must be a live SwapChainPanel IUnknown for the duration
+    /// of the call. Attach on the panel's owning UI thread.
     pub unsafe fn attach_panel(
         gpu: Arc<GpuContext>,
         swap_chain_panel_unknown: *mut c_void,
@@ -114,7 +119,7 @@ impl SwapChainPresenter {
         };
 
         let swap_chain1 = {
-            let inner = gpu.inner.lock().unwrap();
+            let inner = gpu.inner.lock();
             gpu.factory
                 .CreateSwapChainForComposition(&inner.queue, &desc, None)
                 .map_err(|e| GpuError::from_hresult("CreateSwapChainForComposition", e))?
@@ -136,19 +141,23 @@ impl SwapChainPresenter {
             return Err(GpuError::SwapChain("GetFrameLatencyWaitableObject returned null".into(), -1));
         }
 
-        let latency = FrameLatency { event: Owned::new(waitable_object), ready: false };
+        // DXGI transfers ownership of this kernel event to the caller.
+        let latency = FrameLatency { event: OwnedHandle::from_raw_handle(waitable_object.0), ready: false };
         swap_chain3.SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
             .map_err(|e| GpuError::from_hresult("SetColorSpace1 (sRGB)", e))?;
 
         let dxgi_base: IDXGISwapChain = swap_chain1
             .cast()
             .map_err(|e| GpuError::from_hresult("cast IDXGISwapChain", e))?;
+        let panel_reference = AgileReference::new(panel_unk)
+            .map_err(|e| GpuError::from_hresult("Create agile SwapChainPanel reference", e))?;
         panel.SetSwapChain(Some(&dxgi_base))
             .map_err(|e| GpuError::from_hresult("ISwapChainPanelNative::SetSwapChain", e))?;
 
         let mut presenter = Self {
             gpu,
-            panel,
+            panel: panel_reference,
+            panel_thread: thread::current().id(),
             swap_chain2,
             swap_chain3,
             latency,
@@ -204,7 +213,7 @@ impl SwapChainPresenter {
 
     fn acquire_backbuffers(&mut self) -> Result<(), GpuError> {
         self.release_backbuffers();
-        let device = self.gpu.inner.lock().unwrap().device.clone();
+        let device = self.gpu.inner.lock().device.clone();
         for i in 0..SWAP_CHAIN_BUFFER_COUNT {
             let buffer: ID3D12Resource = unsafe { self.swap_chain3.GetBuffer(i) }
                 .map_err(|e| GpuError::from_hresult("SwapChain::GetBuffer", e))?;
@@ -268,7 +277,7 @@ impl SwapChainPresenter {
             return Ok(false);
         }
         let index = unsafe { self.swap_chain3.GetCurrentBackBufferIndex() } as usize;
-        Ok(self.gpu.is_fence_complete(self.frame_fence_values[index]))
+        self.gpu.is_fence_complete(self.frame_fence_values[index])
     }
 
     /// Presents one frame on VBlank (`Present1(1, 0, ...)`) after waiting on the waitable latency object.
@@ -310,8 +319,12 @@ impl SwapChainPresenter {
     fn detach_in_place(&mut self) {
         let _ = self.gpu.sync();
         self.release_backbuffers();
-        unsafe {
-            let _ = self.panel.SetSwapChain(None);
+        // WinUI requires SetSwapChain on the panel's UI thread. Other threads may
+        // release the agile reference without touching an apartment-bound interface.
+        if thread::current().id() == self.panel_thread {
+            if let Ok(panel) = self.panel.resolve().and_then(|p| p.cast::<IWinUi3SwapChainPanelNative>()) {
+                unsafe { let _ = panel.SetSwapChain(None); }
+            }
         }
     }
 }
@@ -329,10 +342,10 @@ mod tests {
 
     #[test]
     fn busy_frame_can_retry_and_keep_its_latency_signal_until_present() {
-        let event = unsafe { Owned::new(CreateEventW(None, false, false, None).unwrap()) };
+        let event = unsafe { OwnedHandle::from_raw_handle(CreateEventW(None, false, false, None).unwrap().0) };
         let mut latency = FrameLatency { event, ready: false };
         assert!(!latency.wait(0).unwrap());
-        unsafe { SetEvent(*latency.event).unwrap() };
+        unsafe { SetEvent(HANDLE(latency.event.as_raw_handle())).unwrap() };
         assert!(latency.wait(0).unwrap());
         // A pending backbuffer fence can defer this frame across several composition ticks.
         assert!(latency.wait(0).unwrap());

@@ -45,8 +45,6 @@ pub struct Pipelines {
     pub selection_edge_rgba8: ID3D12PipelineState,
 }
 
-unsafe impl Send for Pipelines {}
-unsafe impl Sync for Pipelines {}
 
 impl Pipelines {
     pub fn new(device: &ID3D12Device) -> Result<Self, GpuError> {

@@ -36,7 +36,7 @@ extern "C" {
   #define INKSTONE_API __attribute__((visibility("default")))
 #endif
 
-#define INKSTONE_ABI_VERSION 2u
+#define INKSTONE_ABI_VERSION 3u
 #define INKSTONE_TILE_SIDE 256u
 #define INKSTONE_MAX_CANVAS_SIDE 8192u
 
@@ -50,6 +50,7 @@ typedef uint8_t InkBool;
 
 typedef struct InkEngine InkEngine;
 typedef struct InkLibrary InkLibrary;
+typedef struct InkBrushImport InkBrushImport;
 
 /* ============================================================================
  * Status & Basic Types
@@ -309,7 +310,8 @@ typedef struct InkBrushProfile {
     InkBool pressure_flow_enabled;
     InkBool pressure_opacity_enabled;
     InkBool tilt_enabled;
-    uint8_t _pad[3];
+    uint8_t prediction_ms;          /* Display-only lead [0, 24] ms; zero disables prediction */
+    uint8_t _pad[2];
 } InkBrushProfile;
 
 typedef struct InkBrushSettings {
@@ -433,6 +435,16 @@ INKSTONE_API void inkstone_engine_destroy(InkEngine* engine);
 /** Returns JSON with D3D12 adapter name, VRAM bytes, typed UAV load support, etc. */
 INKSTONE_API InkStatus inkstone_engine_get_gpu_info(const InkEngine* engine, char** out_json);
 
+/* Device health includes the DRED diagnosis in inkstone_last_error on removal. */
+INKSTONE_API InkStatus inkstone_engine_check_device(const InkEngine* engine);
+/* Capture only a new committed revision. A NULL snapshot on success means no change.
+ * The snapshot is independent of the engine. write_recovery consumes it on every return. */
+typedef struct InkRecoverySnapshot InkRecoverySnapshot;
+INKSTONE_API InkStatus inkstone_doc_capture_recovery(const InkEngine* engine, uint64_t known_revision,
+    InkRecoverySnapshot** out_snapshot, uint64_t* out_revision);
+INKSTONE_API InkStatus inkstone_doc_write_recovery(InkRecoverySnapshot* snapshot, const char* utf8_path);
+INKSTONE_API InkStatus inkstone_doc_restore_recovery(InkEngine* engine, const char* utf8_path);
+
 /** Trims render caches / spills cold undo entries under memory pressure. */
 INKSTONE_API InkStatus inkstone_engine_trim_memory(InkEngine* engine, InkBool under_pressure);
 
@@ -510,6 +522,8 @@ INKSTONE_API InkStatus inkstone_doc_open(InkEngine* engine, const char* utf8_pat
 
 /** Imports `.psd`, `.png`, `.jpg`/`.jpeg`, `.tif`/`.tiff`, `.bmp`, `.webp`, or `.inkstone`. */
 INKSTONE_API InkStatus inkstone_doc_import_file(InkEngine* engine, const char* utf8_path);
+
+INKSTONE_API InkStatus inkstone_doc_place_image(InkEngine* engine, const char* utf8_path);
 
 /** Atomically saves the current document to `.inkstone` (v2 or v3 if masks exist). */
 INKSTONE_API InkStatus inkstone_doc_save(InkEngine* engine, const char* utf8_path);
@@ -988,6 +1002,17 @@ INKSTONE_API InkStatus inkstone_presets_rename_custom(
     InkLibrary* lib,
     const char* utf8_preset_id,
     const char* utf8_title);
+
+INKSTONE_API InkStatus inkstone_presets_move_custom(
+    InkLibrary* lib,
+    const char* utf8_preset_id,
+    const char* utf8_folder);
+
+/* Parse a JSON array of UTF-8 paths off-thread. Release the report with inkstone_string_free.
+   Commit any readable members together, then release the batch, including on failure. */
+INKSTONE_API InkStatus inkstone_presets_read_files(const char* paths_json, InkBrushImport** out_batch, char** out_report);
+INKSTONE_API InkStatus inkstone_presets_commit_import(InkLibrary* lib, InkBrushImport* batch);
+INKSTONE_API void inkstone_presets_free_import(InkBrushImport* batch);
 
 INKSTONE_API InkStatus inkstone_presets_delete_custom(
     InkLibrary* lib,

@@ -3,11 +3,14 @@
 //! Ported from `Engine.swift`, `BrushPreview.swift`, `DocumentPreview.swift`, `LayerThumbnail.swift`, and `Canvas.swift`.
 
 pub mod layers;
+mod prediction;
 pub mod transform;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use self::prediction::PredictionScratch;
 use uuid::Uuid;
 
 use crate::brush::{BrushPreviewKey, StrokeSampler};
@@ -37,9 +40,7 @@ pub struct StrokeState<T: Clone> {
     pub on_mask: bool,
     pub profile: BrushProfile,
     pub grain_seed: Option<u32>,
-    dab_index: u32,
-    previous_bristle_dab: Option<[f32; 4]>,
-    bristle_travel: f32,
+    phase: TexturePhase,
     pub coverage: HashMap<TileKey, T>,
     pub smudge_tiles: HashMap<TileKey, T>,
     pub touched: HashSet<TileKey>,
@@ -79,9 +80,7 @@ impl<T: Clone> StrokeState<T> {
             on_mask,
             profile,
             grain_seed: seed,
-            dab_index: 0,
-            previous_bristle_dab: None,
-            bristle_travel: 0.0,
+            phase: TexturePhase::default(),
             coverage: HashMap::new(),
             smudge_tiles: HashMap::new(),
             touched: HashSet::new(),
@@ -90,13 +89,26 @@ impl<T: Clone> StrokeState<T> {
 
     /// Exact port of `Stroke.applyTexturePhases` in `Engine.swift`.
     pub fn apply_texture_phases(&mut self, dabs: &mut [Dab]) {
-        if self.tool != Tool::Brush {
+        self.phase.apply(dabs, self.tool, self.profile.tip_shape, self.grain_seed);
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct TexturePhase {
+    dab_index: u32,
+    previous_bristle_dab: Option<[f32; 4]>,
+    bristle_travel: f32,
+}
+
+impl TexturePhase {
+    fn apply(&mut self, dabs: &mut [Dab], tool: Tool, tip: crate::types::BrushTipShape, seed: Option<u32>) {
+        if tool != Tool::Brush {
             return;
         }
-        let Some(grain_seed) = self.grain_seed else {
+        let Some(grain_seed) = seed else {
             return;
         };
-        if self.profile.tip_shape == crate::types::BrushTipShape::Bristle {
+        if tip == crate::types::BrushTipShape::Bristle {
             for dab in dabs.iter_mut() {
                 let shape = dab.shape;
                 if let Some(prev) = self.previous_bristle_dab {
@@ -180,6 +192,8 @@ pub struct Engine<G: GpuBackend> {
     scratch_tiles: Vec<G::Texture>,
     pub(crate) scratch_index: usize,
     last_cache_viewport: Option<RectF>,
+    prediction_deadline: Option<Instant>,
+    prediction_scratch: Option<PredictionScratch<G::Texture>>,
     smudge_scratch: Option<G::Texture>,
     smudge_filter_textures: Vec<G::Texture>,
     pub(crate) transform_preview: HashMap<TileKey, G::Texture>,
@@ -252,6 +266,8 @@ impl<G: GpuBackend> Engine<G> {
             scratch_tiles: Vec::new(),
             scratch_index: 0,
             last_cache_viewport: None,
+            prediction_deadline: None,
+            prediction_scratch: None,
             smudge_scratch: None,
             smudge_filter_textures: Vec::new(),
             transform_preview: HashMap::new(),
@@ -296,6 +312,12 @@ impl<G: GpuBackend> Engine<G> {
     #[inline]
     pub fn is_edited(&self) -> bool {
         self.saved_revision != self.doc.revision || self.stroke.is_some()
+    }
+
+    /// An autosave must never commit an interaction or capture its temporary pixels.
+    pub fn can_checkpoint(&self) -> bool {
+        self.is_edited() && self.stroke.is_none() && self.floating.is_none()
+            && self.willow.is_none() && self.opacity_drag_before.is_none() && self.blend_preview.is_none()
     }
 
     pub fn mark_saved(&mut self) {
@@ -408,7 +430,10 @@ impl<G: GpuBackend> Engine<G> {
         self.trim_undo_memory(under_pressure)
     }
 
-    pub fn attach_swap_chain_panel(
+    /// # Safety
+    /// A non-null pointer must be a live SwapChainPanel IUnknown for the duration
+    /// of the call. Attach on the panel's owning UI thread.
+    pub unsafe fn attach_swap_chain_panel(
         &mut self,
         panel_unknown: *mut std::ffi::c_void,
         width_px: u32,
@@ -416,8 +441,8 @@ impl<G: GpuBackend> Engine<G> {
         dpi_scale_x: f32,
         dpi_scale_y: f32,
     ) -> InkResult<()> {
-        self.gpu
-            .attach_swap_chain_panel(panel_unknown, width_px, height_px, dpi_scale_x, dpi_scale_y)?;
+        // SAFETY: the UI caller supplies the live COM reference required by this method.
+        unsafe { self.gpu.attach_swap_chain_panel(panel_unknown, width_px, height_px, dpi_scale_x, dpi_scale_y)? };
         self.viewport.dpi_scale_x = dpi_scale_x.max(0.5);
         self.viewport.dpi_scale_y = dpi_scale_y.max(0.5);
         self.mark_canvas_dirty();
@@ -712,7 +737,10 @@ impl<G: GpuBackend> Engine<G> {
             ink.pigment = false;
             ink.smudge_dither = false;
         }
-        self.sampler = Some(StrokeSampler::new(ink.clone(), tool));
+        let mut sampler = StrokeSampler::new(ink.clone(), tool);
+        sampler.set_view_scale(self.viewport.zoom);
+        self.sampler = Some(sampler);
+        self.prediction_deadline = None;
         self.stroke = Some(StrokeState::new(
             self.doc.clone(),
             self.mask.clone(),
@@ -741,6 +769,11 @@ impl<G: GpuBackend> Engine<G> {
         if self.stroke.is_none() || samples.is_empty() {
             return Ok(());
         }
+        if self.stroke.as_ref().is_some_and(|s| s.tool == Tool::Brush && s.profile.prediction_ms > 0) {
+            // Expire on a pause even when the pointer sends no further packets.
+            self.prediction_deadline = Some(Instant::now() + Duration::from_millis(40));
+            self.mark_canvas_dirty();
+        }
         let mut dabs = Vec::new();
         if let Some(sampler) = &mut self.sampler {
             for &s in samples {
@@ -768,6 +801,7 @@ impl<G: GpuBackend> Engine<G> {
     }
 
     pub fn end_stroke(&mut self) -> InkResult<()> {
+        if self.prediction_deadline.take().is_some() { self.mark_canvas_dirty(); }
         if let Some(sampler) = &mut self.sampler {
             let final_dabs = sampler.finish();
             if !final_dabs.is_empty() {
@@ -790,6 +824,7 @@ impl<G: GpuBackend> Engine<G> {
     }
 
     pub fn cancel_stroke(&mut self) {
+        self.prediction_deadline = None;
         self.sampler = None;
         let Some(s) = self.stroke.take() else {
             return;
@@ -842,7 +877,7 @@ impl<G: GpuBackend> Engine<G> {
             for chunk in dabs.chunks(limit) {
                 let mut local = chunk.to_vec();
                 s.apply_texture_phases(&mut local);
-                self.encode_dab_batch(&local, &mut s, &mut batch, &mut smudge_regions)?;
+                self.encode_dab_batch(&local, &mut s, &mut batch, &mut smudge_regions, None)?;
             }
             if !smudge_regions.is_empty() {
                 self.resolve_smudge(&smudge_regions, &s, &mut batch);
@@ -1002,6 +1037,7 @@ impl<G: GpuBackend> Engine<G> {
         s: &mut StrokeState<G::Texture>,
         batch: &mut G::Batch,
         smudge_regions: &mut HashMap<TileKey, RectF>,
+        mut preview: Option<&mut Vec<(TileKey, G::Texture)>>,
     ) -> InkResult<()> {
         let is_smudge = s.tool == Tool::Smudge;
         let bounds: Vec<RectF> = dabs.iter().map(|d| d.bounds(s.tool)).collect();
@@ -1165,22 +1201,26 @@ impl<G: GpuBackend> Engine<G> {
                 continue;
             }
 
-            let layer_tile = self.prepare_stroke_tile(s, key, batch)?;
-            let dst = if is_smudge {
-                self.smudge_tile(key, s, batch, true)?
+            let (dst, coverage) = if preview.is_some() {
+                let (dst, cov) = self.prediction_tile(s, key, batch)?;
+                (dst, Some(cov))
             } else {
-                layer_tile
+                let layer_tile = self.prepare_stroke_tile(s, key, batch)?;
+                if is_smudge {
+                    (self.smudge_tile(key, s, batch, true)?, None)
+                } else {
+                    use std::collections::hash_map::Entry;
+                    let coverage = match s.coverage.entry(key) {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => {
+                            let cov = self.gpu.alloc_texture(TILE_SIDE as u32, TILE_SIDE as u32, GpuFormat::R16Float, false)?;
+                            self.gpu.fill_tex(batch, &cov, [0.0; 4]);
+                            entry.insert(cov)
+                        }
+                    };
+                    (layer_tile, Some(coverage.clone()))
+                }
             };
-            if !is_smudge && !s.coverage.contains_key(&key) {
-                let cov = self.gpu.alloc_texture(
-                    TILE_SIDE as u32,
-                    TILE_SIDE as u32,
-                    GpuFormat::R16Float,
-                    false,
-                )?;
-                self.gpu.fill_tex(batch, &cov, [0.0; 4]);
-                s.coverage.insert(key, cov);
-            }
             let r = box_rect.offset(-key.rect().min_x(), -key.rect().min_y());
             if is_smudge {
                 smudge_regions
@@ -1236,9 +1276,8 @@ impl<G: GpuBackend> Engine<G> {
                     &params,
                     &local[0],
                 );
-            } else {
+            } else if let Some(cov) = &coverage {
                 let orig = old.as_ref().unwrap_or(&empty);
-                let cov = &s.coverage[&key];
                 self.gpu.dispatch_paint(
                     batch,
                     &dst,
@@ -1251,7 +1290,12 @@ impl<G: GpuBackend> Engine<G> {
                     &local,
                 );
             }
-            self.dirty.insert(key);
+            if let Some(tiles) = preview.as_deref_mut() {
+                let tile = self.compose_prediction(s, key, &dst, batch, tiles.len())?;
+                tiles.push((key, tile));
+            } else {
+                self.dirty.insert(key);
+            }
         }
         Ok(())
     }
@@ -1975,7 +2019,7 @@ impl<G: GpuBackend> Engine<G> {
                 return result;
             }
         }
-        let result = self.with_present_frame(w, h, |gpu, batch, frame| gpu.present_frame(batch, frame));
+        let result = self.with_present_frame(w, h, true, |gpu, batch, frame| gpu.present_frame(batch, frame));
         if !matches!(result, Ok(true)) {
             self.invalidate();
         }
@@ -1986,7 +2030,7 @@ impl<G: GpuBackend> Engine<G> {
         if width_px == 0 || height_px == 0 {
             return Err(InkError::InvalidArg("渲染目标尺寸必须大于 0".into()));
         }
-        self.with_present_frame(width_px, height_px, |gpu, batch, frame| {
+        self.with_present_frame(width_px, height_px, false, |gpu, batch, frame| {
             gpu.render_offscreen_rgba(batch, width_px, height_px, frame)
         })
     }
@@ -1995,10 +2039,12 @@ impl<G: GpuBackend> Engine<G> {
         &mut self,
         width_px: u32,
         height_px: u32,
+        show_prediction: bool,
         draw: impl FnOnce(&G, G::Batch, &PresentFrameDesc<'_, G::Texture>) -> InkResult<R>,
     ) -> InkResult<R> {
         let mut batch = self.gpu.begin_batch()?;
         let (ground, preview_tiles) = self.build_present_frame(&mut batch, width_px, height_px)?;
+        let predicted = if show_prediction { self.render_prediction(&mut batch)? } else { Vec::new() };
         let tiles_map = preview_tiles.as_ref().unwrap_or(&self.cache);
         let xf = self.viewport.doc_to_view();
         let view_rect = RectF::new(
@@ -2008,7 +2054,10 @@ impl<G: GpuBackend> Engine<G> {
             (height_px as f32) / self.viewport.dpi_scale_y.max(0.5),
         );
         let mut draw_tiles = Vec::with_capacity(tiles_map.len());
-        for (key, tex) in tiles_map {
+        for (key, tex) in tiles_map.iter()
+            .filter(|(key, _)| !predicted.iter().any(|(k, _)| k == *key))
+            .chain(predicted.iter().map(|(k, t)| (k, t)))
+        {
             let area = key.rect().intersection(self.doc.bounds());
             if area.is_empty() || !area.applying(&xf).intersects(view_rect) {
                 continue;

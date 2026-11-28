@@ -8,30 +8,30 @@ namespace InkStone.App.Native;
 internal sealed class TouchpadRotation : IDisposable
 {
     private readonly nint _window;
-    private readonly Func<Point, Point?> _canvasAnchor;
-    private readonly Action<double, Point?> _rotate;
+    private readonly Func<Point, bool> _isOverCanvas;
+    private readonly Action<double> _rotate;
     private readonly IDisposable? _input;
     private nint _device;
     private uint _first, _second;
-    private Point? _anchor;
+    private bool _startedOnCanvas;
     private double _lastAngle, _pendingAngle;
     private bool _tracking, _rotating, _ignorePair;
 
-    internal TouchpadRotation(nint window, Func<Point, Point?> canvasAnchor, Action<double, Point?> rotate)
+    internal TouchpadRotation(nint window, Func<Point, bool> isOverCanvas, Action<double> rotate)
     {
         _window = window;
-        _canvasAnchor = canvasAnchor;
+        _isOverCanvas = isOverCanvas;
         _rotate = rotate;
         _input = HidTouchpad.TryAttach(window, OnContacts);
     }
 
-    private Point? InitialAnchor()
+    private bool StartsOnCanvas()
     {
-        if (GetForegroundWindow() != _window || !GetCursorPos(out var point)) return null;
+        if (GetForegroundWindow() != _window || !GetCursorPos(out var point)) return false;
         // A floating inspector or a window covering the canvas owns its own gestures.
         if (GetAncestor(WindowFromPoint(point), 2 /* GA_ROOT */) != _window ||
-            !ScreenToClient(_window, ref point)) return null;
-        return _canvasAnchor(new Point(point.X, point.Y));
+            !ScreenToClient(_window, ref point)) return false;
+        return _isOverCanvas(new Point(point.X, point.Y));
     }
 
     internal void OnContacts(nint device, int count, HidTouchpadContact a, HidTouchpadContact b)
@@ -62,13 +62,13 @@ internal sealed class TouchpadRotation : IDisposable
             _device = device;
             _first = a.Id;
             _second = b.Id;
-            _anchor = InitialAnchor();
+            _startedOnCanvas = StartsOnCanvas();
             _lastAngle = angle;
             _pendingAngle = 0;
             _rotating = false;
             return;
         }
-        if (_anchor is not Point pivot) return;
+        if (!_startedOnCanvas) return;
         double delta = Math.IEEERemainder(angle - _lastAngle, 2 * Math.PI);
         _lastAngle = angle;
         if (!_rotating)
@@ -80,19 +80,13 @@ internal sealed class TouchpadRotation : IDisposable
             delta = _pendingAngle - Math.CopySign(slop, _pendingAngle);
             _rotating = true;
         }
-        if (delta != 0) _rotate(delta, pivot);
-    }
-
-    internal void TransformAnchor(Point before, Point after, double scale)
-    {
-        if (_anchor is Point pivot)
-            _anchor = new Point(after.X + (pivot.X - before.X) * scale, after.Y + (pivot.Y - before.Y) * scale);
+        if (delta != 0) _rotate(delta);
     }
 
     internal void Reset()
     {
         _tracking = _rotating = _ignorePair = false;
-        _anchor = null;
+        _startedOnCanvas = false;
     }
 
     public void Dispose() => _input?.Dispose();

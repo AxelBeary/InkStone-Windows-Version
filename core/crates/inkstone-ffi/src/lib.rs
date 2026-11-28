@@ -2,8 +2,10 @@
 //! Every `extern "C"` entrypoint catches Rust panics at the FFI boundary and stores
 //! diagnostic UTF-8 error strings in thread-local storage (`inkstone_last_error`).
 
+pub mod brush_import;
 pub mod ffi_types;
 pub mod library_ffi;
+pub mod recovery;
 
 use std::ffi::{c_void, CString};
 use std::os::raw::c_char;
@@ -352,6 +354,22 @@ pub unsafe extern "C" fn inkstone_doc_import_file(
         }
         let path = cstr_to_str(utf8_path, "utf8_path")?;
         (*engine).inner.lock().import_file(Path::new(path))
+    })
+}
+
+/// # Safety
+/// The engine handle must remain live and the path must reference a NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_doc_place_image(
+    engine: *mut InkEngine,
+    utf8_path: *const c_char,
+) -> InkStatus {
+    ffi_guard(|| {
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        let path = cstr_to_str(utf8_path, "utf8_path")?;
+        (*engine).inner.lock().place_image_file(Path::new(path))
     })
 }
 

@@ -123,9 +123,6 @@ public sealed partial class BrushStudioPanel : UserControl
         FlowSlider.Value = p.Flow * 100.0;
         FlowValueText.Text = $"{(int)MathF.Round(p.Flow * 100f)}%";
 
-        SmoothingSlider.Value = p.Smoothing * 100.0;
-        SmoothingValueText.Text = $"{(int)MathF.Round(p.Smoothing * 100f)}%";
-
         bool showGrain = p.TipShape == InkBrushTipShape.Grain;
         GrainControlsPanel.Visibility = showGrain ? Visibility.Visible : Visibility.Collapsed;
         GrainIntensitySlider.Value = p.GrainIntensity * 100.0;
@@ -222,11 +219,7 @@ public sealed partial class BrushStudioPanel : UserControl
     private void MutateProfile(Func<InkBrushProfile, InkBrushProfile> edit)
     {
         if (_syncing || _viewModel == null) return;
-        if (_viewModel.ActiveTool != InkTool.Brush)
-        {
-            _viewModel.SelectTool(InkTool.Brush);
-        }
-        _viewModel.UpdateBrushProfile(edit);
+        _viewModel.EditBrushProfile(edit);
     }
 
     private void OnTipShapeClick(object sender, RoutedEventArgs e)
@@ -254,9 +247,6 @@ public sealed partial class BrushStudioPanel : UserControl
 
     private void OnFlowChanged(object sender, RangeBaseValueChangedEventArgs e) =>
         MutateProfile(p => { p.Flow = Math.Clamp((float)(e.NewValue / 100.0), 0.01f, 1.0f); return p; });
-
-    private void OnSmoothingChanged(object sender, RangeBaseValueChangedEventArgs e) =>
-        MutateProfile(p => { p.Smoothing = Math.Clamp((float)(e.NewValue / 100.0), 0f, 1f); return p; });
 
     private void OnGrainIntensityChanged(object sender, RangeBaseValueChangedEventArgs e) =>
         MutateProfile(p => { p.GrainIntensity = Math.Clamp((float)(e.NewValue / 100.0), 0f, 1f); return p; });

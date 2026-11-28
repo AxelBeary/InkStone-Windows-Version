@@ -1,5 +1,5 @@
 InkStone Windows Version
-Third-party notices for v1.0.1
+Third-party notices for v1.1.0
 © TigerMaxxin 2026
 
 InkStone's own source is released under the MIT License in LICENSE.txt
@@ -84,6 +84,8 @@ System.Numerics.Tensors/9.0.0
 Rust crates in the x64 release build
 ====================================
 The upstream texts below include notices for native-engine dependencies and build-time macros.
+Additional brush import dependency notices are in licenses/Brush-Import-Dependencies.txt
+and licenses/brushkit-LICENSE.txt.
 
 adler2 2.0.1 — 0BSD OR MIT OR Apache-2.0
 https://crates.io/crates/adler2/2.0.1

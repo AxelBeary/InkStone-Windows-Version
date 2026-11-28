@@ -126,7 +126,7 @@ pub fn audit_gsync_contract(repo_root: &Path) -> Result<GSyncAuditReport, String
         (&gpu_corpus, "inkstone-gpu", "Present1(1, 0, ...) VSync present", &["Present1(1", "DXGI_PRESENT(0)"]),
         (&gpu_corpus, "inkstone-gpu", "Fence-synchronized ResizeBuffers + SetMatrixTransform", &["ResizeBuffers", "SetMatrixTransform", "sync()"]),
         (&gpu_corpus, "inkstone-gpu", "Poll the frame latency event and backbuffer fence", &["WaitForSingleObjectEx", "latency.wait(0)", "WAIT_TIMEOUT", "is_fence_complete"]),
-        (&canvas_corpus, "CanvasControl", "CompositionTarget.Rendering dirty-only guard", &["CompositionTarget.Rendering", "IsPresentDirty()", "RenderIfDirty()"]),
+        (&canvas_corpus, "CanvasControl", "CompositionTarget.Rendering dirty-only guard", &["CompositionTarget.Rendering", "IsPresentDirty()", "RenderIfDirty("]),
         (&canvas_corpus, "CanvasControl", "SwapChainPanel attach + resize handling", &["AttachPanel(", "ResizePresenter("]),
         (&session_corpus, "InkStoneSession/Native", "Native dirty-only present & resize FFI wiring", &["inkstone_present_attach_panel", "inkstone_present_resize", "inkstone_present_is_dirty", "inkstone_present_render_if_dirty"]),
         (&engine_corpus, "inkstone-engine", "resize_swap_chain immediate mark_canvas_dirty + present_if_dirty", &["pub fn resize_swap_chain", "mark_canvas_dirty()", "present_if_dirty()"]),

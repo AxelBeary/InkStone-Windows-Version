@@ -194,6 +194,7 @@
                                 <KeyboardAccelerator Key="O" Modifiers="Control" IsEnabled="False" />
                             </MenuFlyoutItem.KeyboardAccelerators>
                         </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="添加图片为图层…" Click="MenuPlaceImage_Click" />
                         <MenuFlyoutItem Text="画布属性…" Click="MenuCanvasProperties_Click" />
                         <MenuFlyoutItem Text="返回作品库" Click="GalleryToggle_Click">
                             <MenuFlyoutItem.KeyboardAccelerators>
@@ -336,9 +337,12 @@
                         <MenuFlyoutItem Text="重置旋转与翻转 (\)" Click="MenuResetOrientation_Click" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Text="显示或隐藏检查器 (Ctrl+Alt+I)" Click="InspectorToggle_Click" />
+                        <MenuFlyoutItem Text="参考图窗口…" Click="MenuReferenceImage_Click"
+                            AutomationProperties.AutomationId="MenuReferenceImage" />
                         <MenuFlyoutSubItem Text="悬浮工具面板">
                             <MenuFlyoutItem Text="悬浮颜色面板" Tag="Color" Click="MenuDetachPanel_Click" />
                             <MenuFlyoutItem Text="悬浮笔刷设置" Tag="Parameters" Click="MenuDetachPanel_Click" />
+                            <MenuFlyoutItem Text="悬浮笔迹优化" Tag="StrokeOptimization" Click="MenuDetachPanel_Click" />
                             <MenuFlyoutItem Text="悬浮图层面板" Tag="Layers" Click="MenuDetachPanel_Click" />
                             <MenuFlyoutItem Text="悬浮笔刷库" Tag="Library" Click="MenuDetachPanel_Click" />
                         </MenuFlyoutSubItem>

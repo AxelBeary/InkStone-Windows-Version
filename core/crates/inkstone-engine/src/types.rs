@@ -822,6 +822,8 @@ pub struct BrushProfile {
     pub pressure_opacity_enabled: bool,
     pub tilt_enabled: bool,
     pub smoothing: f32,
+    #[serde(default)]
+    pub prediction_ms: u8,
     pub grain: CharcoalGrain,
 }
 
@@ -887,6 +889,7 @@ impl BrushProfile {
                 pressure_opacity_enabled: false,
                 tilt_enabled: false,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 grain: CharcoalGrain::default(),
             },
             BrushFamily::Air => Self {
@@ -906,6 +909,7 @@ impl BrushProfile {
                 pressure_opacity_enabled: false,
                 tilt_enabled: false,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 grain: CharcoalGrain::default(),
             },
             BrushFamily::Nineteen => Self {
@@ -925,6 +929,7 @@ impl BrushProfile {
                 pressure_opacity_enabled: false,
                 tilt_enabled: false,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 grain: CharcoalGrain::default(),
             },
             BrushFamily::Bristle => Self {
@@ -944,6 +949,7 @@ impl BrushProfile {
                 pressure_opacity_enabled: false,
                 tilt_enabled: true,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 grain: CharcoalGrain::default(),
             },
             BrushFamily::Pencil => Self {
@@ -963,6 +969,7 @@ impl BrushProfile {
                 pressure_opacity_enabled: false,
                 tilt_enabled: true,
                 smoothing: 0.0,
+                prediction_ms: 0,
                 grain: CharcoalGrain::default(),
             },
         }

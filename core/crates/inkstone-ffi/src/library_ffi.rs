@@ -72,6 +72,7 @@ fn recipe_from_ffi(settings: &InkBrushSettings) -> Result<IoBrushRecipe, InkErro
             flow_pressure_curve: p.flow_pressure_curve,
             tilt_enabled: p.tilt_enabled,
             smoothing: p.smoothing,
+            prediction_ms: p.prediction_ms,
             charcoal_grain: Some(IoGrain {
                 intensity: p.grain.intensity,
                 size: p.grain.size,
@@ -195,16 +196,9 @@ pub unsafe extern "C" fn inkstone_library_create_project(
         let title = opt_cstr_to_str(utf8_title)?.unwrap_or("未命名作品");
         let cs = parse_color_space(color_space)?;
         let mut eng = (*engine).inner.lock();
-        let fresh = inkstone_engine::Painting::blank(
-            width as i32,
-            height as i32,
-            with_paper != 0,
-            cs,
-            dpi.max(1),
-        );
-        eng.replace(fresh, true);
-        let io_doc = eng.to_io_document()?;
-        let (cover_rgba, cw, ch) = eng.document_preview(512)?;
+        let mut candidate = Engine::new_with_spec(eng.gpu.clone(), width, height, dpi, cs, with_paper != 0)?;
+        let io_doc = candidate.to_io_document()?;
+        let (cover_rgba, cw, ch) = candidate.document_preview(512)?;
         let cover_png = encode_png_bytes(&cover_rgba, cw, ch, 144).ok();
         let project = (*lib).lib.create_project(
             title,
@@ -212,7 +206,7 @@ pub unsafe extern "C" fn inkstone_library_create_project(
             stack_id_or_zero.to_option_uuid(),
             cover_png.as_deref(),
         )?;
-        eng.mark_saved();
+        eng.replace(candidate.doc, true);
         if !out_project_id.is_null() {
             *out_project_id = InkUuid::from_uuid(project.id);
         }
@@ -235,9 +229,10 @@ pub unsafe extern "C" fn inkstone_library_import_project(
         let path_str = cstr_to_str(utf8_file_path, "utf8_file_path")?;
         let path = Path::new(path_str);
         let mut eng = (*engine).inner.lock();
-        eng.import_file(path)?;
-        let io_doc = eng.to_io_document()?;
-        let (cover_rgba, cw, ch) = eng.document_preview(512)?;
+        let mut candidate = Engine::new(eng.gpu.clone(), 1, 1)?;
+        candidate.import_file(path)?;
+        let io_doc = candidate.to_io_document()?;
+        let (cover_rgba, cw, ch) = candidate.document_preview(512)?;
         let cover_png = encode_png_bytes(&cover_rgba, cw, ch, 144).ok();
         let title = path
             .file_stem()
@@ -249,7 +244,7 @@ pub unsafe extern "C" fn inkstone_library_import_project(
             stack_id_or_zero.to_option_uuid(),
             cover_png.as_deref(),
         )?;
-        eng.mark_saved();
+        eng.replace(candidate.doc, true);
         if !out_project_id.is_null() {
             *out_project_id = InkUuid::from_uuid(project.id);
         }
@@ -556,6 +551,7 @@ pub unsafe extern "C" fn inkstone_presets_list_json(
             id: &'a str,
             title: &'a str,
             group: i32,
+            folder: &'a str,
             brush: i32,
             size: f32,
             opacity: f32,
@@ -568,6 +564,7 @@ pub unsafe extern "C" fn inkstone_presets_list_json(
                 id: &p.id,
                 title: &p.title,
                 group: p.group as i32,
+                folder: &p.folder,
                 brush: p.recipe.brush as i32,
                 size: p.recipe.size,
                 opacity: p.recipe.opacity,
@@ -614,6 +611,25 @@ pub unsafe extern "C" fn inkstone_presets_rename_custom(
         let id = cstr_to_str(utf8_preset_id, "utf8_preset_id")?;
         let title = cstr_to_str(utf8_title, "utf8_title")?;
         (*lib).lib.rename_custom_preset(id, title)?;
+        Ok(())
+    })
+}
+
+/// # Safety
+/// The library handle must remain live. Both input strings must be NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_presets_move_custom(
+    lib: *mut InkLibrary,
+    utf8_preset_id: *const c_char,
+    utf8_folder: *const c_char,
+) -> InkStatus {
+    ffi_guard(|| {
+        if lib.is_null() {
+            return Err(InkError::NullPointer("lib".into()));
+        }
+        let id = cstr_to_str(utf8_preset_id, "utf8_preset_id")?;
+        let folder = cstr_to_str(utf8_folder, "utf8_folder")?;
+        (*lib).lib.move_custom_preset(id, folder)?;
         Ok(())
     })
 }
