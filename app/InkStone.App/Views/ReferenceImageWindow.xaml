@@ -23,17 +23,17 @@
                     <Setter Property="Padding" Value="0" />
                 </Style>
             </TitleBar.Resources>
-            <TitleBar.TrailingContent>
+            <TitleBar.RightHeader>
                 <StackPanel Orientation="Horizontal">
                     <Button x:Name="ChooseButton" Style="{StaticResource ReferenceActionStyle}" Click="Choose_Click"
                             ToolTipService.ToolTip="导入参考图" AutomationProperties.Name="导入参考图"
                             AutomationProperties.AutomationId="ReferenceChoose">
-                        <FontIcon Glyph="&#xE8E5;" FontSize="15" />
+                        <FontIcon Glyph="&#xE838;" FontSize="15" />
                     </Button>
                     <Button x:Name="ClearButton" Style="{StaticResource ReferenceActionStyle}" Click="Clear_Click"
                             ToolTipService.ToolTip="清除参考图" AutomationProperties.Name="清除参考图"
                             AutomationProperties.AutomationId="ReferenceClear">
-                        <FontIcon Glyph="&#xE894;" FontSize="15" />
+                        <FontIcon Glyph="&#xE74D;" FontSize="15" />
                     </Button>
                     <ToggleButton x:Name="PinButton" Width="32" Height="32" Padding="0" BorderThickness="0"
                                   Background="Transparent" Click="Pin_Click" ToolTipService.ToolTip="置顶参考图"
@@ -45,7 +45,7 @@
                         <FontIcon Glyph="&#xE718;" FontSize="15" />
                     </ToggleButton>
                 </StackPanel>
-            </TitleBar.TrailingContent>
+            </TitleBar.RightHeader>
         </TitleBar>
     </Grid>
 </Window>
