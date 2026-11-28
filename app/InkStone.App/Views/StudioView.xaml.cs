@@ -47,6 +47,7 @@ public sealed partial class StudioView : UserControl
     private Window? _ownerWindow;
 
     public CanvasControl CanvasControl => Canvas;
+    public event Action? ReferenceImageRequested;
 
     public StudioView()
     {
@@ -306,18 +307,8 @@ public sealed partial class StudioView : UserControl
                 IsHitTestVisible = false,
             };
 
-            var btn = new Button
-            {
-                Width = 36,
-                Height = 32,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(4),
-                BorderThickness = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                Content = CreateToolIcon(glyph),
-                Tag = tool,
-            };
+            var btn = CreateRailButton(CreateToolIcon(glyph));
+            btn.Tag = tool;
 
             string tip = $"{tool.Title()} ({tool.ShortcutKey()})";
             if (tool == InkTool.Bucket)
@@ -349,7 +340,28 @@ public sealed partial class StudioView : UserControl
             _toolIndicators[tool] = indicator;
             ToolRailStack.Children.Add(host);
         }
+
+        var reference = CreateRailButton(CreateToolIcon(((char)Symbol.Pictures).ToString()));
+        AutomationProperties.SetAutomationId(reference, "BtnReferenceImage");
+        AutomationProperties.SetName(reference, "参考图窗口");
+        ToolTipService.SetToolTip(reference, "打开参考图窗口");
+        reference.Click += (_, _) => ReferenceImageRequested?.Invoke();
+        var referenceHost = new Grid { Width = 44, Height = 32 };
+        referenceHost.Children.Add(reference);
+        ToolRailStack.Children.Add(referenceHost);
     }
+
+    private static Button CreateRailButton(IconElement icon) => new()
+    {
+        Width = 36,
+        Height = 32,
+        Padding = new Thickness(0),
+        CornerRadius = new CornerRadius(4),
+        BorderThickness = new Thickness(0),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        Content = icon,
+    };
 
     private void SyncToolRailSelection()
     {

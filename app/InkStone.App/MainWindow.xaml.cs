@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
         ViewModel.RefreshTemplates(screenW, screenH);
 
         Studio.Initialize(ViewModel, this);
+        Studio.ReferenceImageRequested += ShowReferenceImage;
         Gallery.ViewModel = ViewModel;
 
         _themeSettings = ThemeSettings.CreateForWindowId(AppWindow.Id);
@@ -786,7 +787,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void MenuReferenceImage_Click(object sender, RoutedEventArgs e)
+    private void MenuReferenceImage_Click(object sender, RoutedEventArgs e) => ShowReferenceImage();
+
+    private void ShowReferenceImage()
     {
         if (_referenceImage == null)
         {
