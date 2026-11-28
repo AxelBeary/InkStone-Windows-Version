@@ -60,7 +60,7 @@ public sealed partial class CanvasControl : UserControl
     private uint? _activePointerId;
     private Point _pressView;
     private Point _panStartOffset;
-    private PointerPoint? _hoverPoint;
+    private CanvasPoint? _hoverPoint;
     private bool _isPenCursorSuppressed;
     private InkTool _strokeTool;
     private float _lastStrokeAngle;
@@ -145,13 +145,16 @@ public sealed partial class CanvasControl : UserControl
         set
         {
             if (ReferenceEquals(_viewModel, value)) return;
+            InvalidatePenEvents();
             if (_viewModel != null)
             {
+                _viewModel.PropertyChanged -= OnPenContextChanged;
                 ClearPointerHover();
                 CancelActiveGesture();
             }
             UnhookViewModel();
             _viewModel = value;
+            if (value != null) value.PropertyChanged += OnPenContextChanged;
             HookViewModel();
         }
     }
@@ -161,6 +164,7 @@ public sealed partial class CanvasControl : UserControl
 
     public void SetWindowActive(bool active)
     {
+        if (_isWindowActive && !active) InvalidatePenEvents();
         _isWindowActive = active;
         if (!active)
         {
@@ -269,6 +273,7 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        StopIndependentPenInput();
         ClearPointerHover();
         CancelActiveGesture();
         _touchpadRotation?.Dispose();
@@ -344,8 +349,11 @@ public sealed partial class CanvasControl : UserControl
             }
 
             var session = viewModel.Session;
-            if (session.IsPresentDirty() && session.RenderIfDirty() == InkStatus.Ok && session.IsPresentDirty())
-                return; // DXGI is busy; retry on the next composition tick.
+            if (session.IsPresentDirty() && session.RenderIfDirty(out bool presented) == InkStatus.Ok)
+            {
+                if (presented && !_penStartRequested) StartIndependentPenInput();
+                if (session.IsPresentDirty()) return; // DXGI is busy; retry on the next composition tick.
+            }
             if (_viewportUpdatePending) return;
         }
         StopFrameCallbacks();
@@ -595,7 +603,7 @@ public sealed partial class CanvasControl : UserControl
     }
 
     // ── Pointer, High-Frequency Windows Pen & Touch Input ───────────────────
-    private (float TiltX, float TiltY) DocumentTilt(PointerPointProperties props)
+    private (float TiltX, float TiltY) DocumentTilt(CanvasPoint props)
     {
         float rawX = MathF.Sin(props.XTilt * MathF.PI / 180f);
         float rawY = MathF.Sin(props.YTilt * MathF.PI / 180f);
@@ -607,13 +615,13 @@ public sealed partial class CanvasControl : UserControl
         return (a * rawX + b * rawY, cc * rawX + d * rawY);
     }
 
-    private InkPenSample ToPenSample(PointerPoint pt)
+    private InkPenSample ToPenSample(CanvasPoint pt)
     {
         Point doc = ViewToDoc(pt.Position);
         bool isPen = pt.PointerDeviceType == PointerDeviceType.Pen;
-        float pressure = isPen ? Math.Clamp(pt.Properties.Pressure, 0.001f, 1f) : 1f;
-        var (tx, ty) = isPen ? DocumentTilt(pt.Properties) : (0f, 0f);
-        float roll = isPen ? pt.Properties.Twist * MathF.PI / 180f : 0f;
+        float pressure = isPen ? Math.Clamp(pt.Pressure, 0.001f, 1f) : 1f;
+        var (tx, ty) = isPen ? DocumentTilt(pt) : (0f, 0f);
+        float roll = isPen ? pt.Twist * MathF.PI / 180f : 0f;
         return new InkPenSample
         {
             X = (float)doc.X,
@@ -623,7 +631,7 @@ public sealed partial class CanvasControl : UserControl
             TiltY = ty,
             Roll = roll,
             Timestamp = pt.Timestamp / 1_000_000.0,
-            IsEraser = (isPen && pt.Properties.IsEraser) ? (byte)1 : (byte)0,
+            IsEraser = (isPen && pt.IsEraser) ? (byte)1 : (byte)0,
         };
     }
 
@@ -633,64 +641,70 @@ public sealed partial class CanvasControl : UserControl
     private static bool IsKeyDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
-    private static InkMaskOp CurrentMaskOp()
+    private static InkMaskOp CurrentMaskOp(VirtualKeyModifiers modifiers)
     {
-        bool shift = IsKeyDown(VirtualKey.Shift);
-        bool alt = IsKeyDown(VirtualKey.Menu);
+        bool shift = modifiers.HasFlag(VirtualKeyModifiers.Shift);
+        bool alt = modifiers.HasFlag(VirtualKeyModifiers.Menu);
         if (shift && alt) return InkMaskOp.Intersect;
         if (shift) return InkMaskOp.Add;
         if (alt) return InkMaskOp.Subtract;
         return InkMaskOp.Replace;
     }
 
-    private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e)
+    private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e) =>
+        HandlePointerEntered(new CanvasPointerEvent(SurfacePanel, e));
+
+    private void HandlePointerEntered(CanvasPointerEvent e)
     {
-        PointerPoint point = e.GetCurrentPoint(SurfacePanel);
-        UpdatePointerHover(e, point);
+        var point = e.Current;
+        UpdatePointerHover(point);
         if (_gesture == GestureState.Idle) UpdateHoverTipDirection();
         RefreshCursorOverlay();
     }
 
-    private void OnSurfacePointerPressed(object sender, PointerRoutedEventArgs e)
+    private void OnSurfacePointerPressed(object sender, PointerRoutedEventArgs e) =>
+        HandlePointerPressed(new CanvasPointerEvent(SurfacePanel, e));
+
+    private void HandlePointerPressed(CanvasPointerEvent e)
     {
         _compositionTouchpad?.StopInertia();
         _touchpadRotation?.Reset();
         if (_viewModel == null || _gesture != GestureState.Idle) return;
         Focus(FocusState.Programmatic);
 
-        PointerPoint pt = e.GetCurrentPoint(SurfacePanel);
+        var pt = e.Current;
         Point view = pt.Position;
         Point doc = ViewToDoc(view);
-        UpdatePointerHover(e, pt);
+        UpdatePointerHover(pt);
         RefreshCursorOverlay();
         _pressView = view;
         _panStartOffset = _offset;
 
         // Middle mouse button always pans
-        if (pt.Properties.IsMiddleButtonPressed)
+        if (pt.IsMiddleButtonPressed)
         {
             StartPan(e, pt.PointerId);
             return;
         }
 
-        if (!pt.Properties.IsLeftButtonPressed && pt.PointerDeviceType == PointerDeviceType.Mouse)
+        if (!pt.IsLeftButtonPressed && pt.PointerDeviceType == PointerDeviceType.Mouse)
         {
             return;
         }
 
-        bool altDown = IsKeyDown(VirtualKey.Menu);
-        bool shiftDown = IsKeyDown(VirtualKey.Shift);
+        bool altDown = e.Modifiers.HasFlag(VirtualKeyModifiers.Menu);
+        bool shiftDown = e.Modifiers.HasFlag(VirtualKeyModifiers.Shift);
 
         if (_rotateKeyHeld || (_spaceHeld && altDown))
         {
             _gesture = GestureState.Rotate;
             _activePointerId = pt.PointerId;
-            SurfacePanel.CapturePointer(e.Pointer);
+            e.Capture();
             _rotateStartScreen = ScreenRotation;
             _rotateStartPointerAngle = RotationAngleAt(view);
             RefreshCursorOverlay();
             ShowTransientHud($"{(int)Math.Round(ScreenRotation * 180.0 / Math.PI)}°", view);
-            e.Handled = true;
+            e.MarkHandled();
             return;
         }
 
@@ -704,7 +718,7 @@ public sealed partial class CanvasControl : UserControl
         if (tool == InkTool.Zoom)
         {
             SetZoom(_zoom * (altDown ? 0.8 : 1.25), view);
-            e.Handled = true;
+            e.MarkHandled();
             return;
         }
 
@@ -736,8 +750,8 @@ public sealed partial class CanvasControl : UserControl
             }
             _gesture = GestureState.Transform;
             _activePointerId = pt.PointerId;
-            SurfacePanel.CapturePointer(e.Pointer);
-            e.Handled = true;
+            e.Capture();
+            e.MarkHandled();
             return;
         }
 
@@ -748,30 +762,30 @@ public sealed partial class CanvasControl : UserControl
         {
             _gesture = GestureState.Pick;
             _activePointerId = pt.PointerId;
-            SurfacePanel.CapturePointer(e.Pointer);
+            e.Capture();
             _pickPreviousColor = _viewModel.ForegroundColor;
             RefreshCursorOverlay();
             SampleColorAt(doc, view);
-            e.Handled = true;
+            e.MarkHandled();
             return;
         }
 
         // Willow
         if (tool == InkTool.Willow)
         {
-            bool eraserEnd = pt.PointerDeviceType == PointerDeviceType.Pen && pt.Properties.IsEraser;
+            bool eraserEnd = pt.PointerDeviceType == PointerDeviceType.Pen && pt.IsEraser;
             InkWillowMode mode = eraserEnd ? InkWillowMode.Erase : _viewModel.WillowMode;
             if (_viewModel.Session.BeginWillow((float)doc.X, (float)doc.Y, (float)_zoom, mode, _viewModel.WillowOpacity, _viewModel.PigmentMixing) == InkStatus.Ok)
             {
                 RequestFrame();
                 _gesture = GestureState.Willow;
                 _activePointerId = pt.PointerId;
-                SurfacePanel.CapturePointer(e.Pointer);
+                e.Capture();
                 _willowDocPoints.Clear();
                 _willowDocPoints.Add(doc);
                 UpdateWillowOverlay();
             }
-            e.Handled = true;
+            e.MarkHandled();
             return;
         }
 
@@ -780,12 +794,12 @@ public sealed partial class CanvasControl : UserControl
         {
             _gesture = GestureState.Lasso;
             _activePointerId = pt.PointerId;
-            SurfacePanel.CapturePointer(e.Pointer);
-            _lassoMaskOp = CurrentMaskOp();
+            e.Capture();
+            _lassoMaskOp = CurrentMaskOp(e.Modifiers);
             _lassoDocPoints.Clear();
             _lassoDocPoints.Add(doc);
             UpdateLassoOverlay();
-            e.Handled = true;
+            e.MarkHandled();
             return;
         }
 
@@ -794,14 +808,14 @@ public sealed partial class CanvasControl : UserControl
         {
             CancelWand();
             var opts = _viewModel.BuildNativeWandOptions();
-            var handle = _viewModel.Session.BeginWandDrag(new InkPoint((float)doc.X, (float)doc.Y), in opts, CurrentMaskOp());
+            var handle = _viewModel.Session.BeginWandDrag(new InkPoint((float)doc.X, (float)doc.Y), in opts, CurrentMaskOp(e.Modifiers));
             if (handle == null) return;
             _wand = new WandGesture(handle, opts.Tolerance);
             _gesture = GestureState.Wand;
             _activePointerId = pt.PointerId;
-            SurfacePanel.CapturePointer(e.Pointer);
+            e.Capture();
             UpdateWandPreview(_wand);
-            e.Handled = true;
+            e.MarkHandled();
             return;
         }
 
@@ -811,7 +825,7 @@ public sealed partial class CanvasControl : UserControl
             var opts = _viewModel.BuildNativeBucketOptions();
             _viewModel.Session.BucketFill((float)doc.X, (float)doc.Y, _viewModel.ForegroundColor, in opts);
             _viewModel.SyncFromEngine();
-            e.Handled = true;
+            e.MarkHandled();
             return;
         }
 
@@ -820,16 +834,16 @@ public sealed partial class CanvasControl : UserControl
         {
             _gesture = GestureState.Gradient;
             _activePointerId = pt.PointerId;
-            SurfacePanel.CapturePointer(e.Pointer);
+            e.Capture();
             _gradientStartDoc = doc;
             _gradientEndDoc = doc;
             UpdateGradientOverlay();
-            e.Handled = true;
+            e.MarkHandled();
             return;
         }
 
         // Brush / Eraser / Smudge stroke
-        InkTool strokeTool = (pt.PointerDeviceType == PointerDeviceType.Pen && pt.Properties.IsEraser) ? InkTool.Eraser : tool;
+        InkTool strokeTool = (pt.PointerDeviceType == PointerDeviceType.Pen && pt.IsEraser) ? InkTool.Eraser : tool;
         _viewModel.ApplyActiveBrushToEngine();
         if (_viewModel.Session.BeginStroke(strokeTool, 0) == InkStatus.Ok)
         {
@@ -837,7 +851,7 @@ public sealed partial class CanvasControl : UserControl
             _strokeTool = strokeTool;
             _lastStrokeAngle = 0;
             _activePointerId = pt.PointerId;
-            SurfacePanel.CapturePointer(e.Pointer);
+            e.Capture();
             PushIntermediatePenSamples(e);
             RefreshCursorOverlay();
             _lastAirbrushSec = Environment.TickCount64 / 1000.0;
@@ -846,25 +860,28 @@ public sealed partial class CanvasControl : UserControl
                 _airbrushTimer.Start();
             }
         }
-        e.Handled = true;
+        e.MarkHandled();
     }
 
-    private void StartPan(PointerRoutedEventArgs e, uint pointerId)
+    private void StartPan(CanvasPointerEvent e, uint pointerId)
     {
         _gesture = GestureState.Pan;
         _activePointerId = pointerId;
-        SurfacePanel.CapturePointer(e.Pointer);
+        e.Capture();
         RefreshCursorOverlay();
-        e.Handled = true;
+        e.MarkHandled();
     }
 
-    private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e)
+    private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e) =>
+        HandlePointerMoved(new CanvasPointerEvent(SurfacePanel, e));
+
+    private void HandlePointerMoved(CanvasPointerEvent e)
     {
         if (_viewModel == null) return;
-        PointerPoint pt = e.GetCurrentPoint(SurfacePanel);
+        var pt = e.Current;
         Point view = pt.Position;
         Point doc = ViewToDoc(view);
-        UpdatePointerHover(e, pt);
+        UpdatePointerHover(pt);
 
         if (_gesture == GestureState.Idle || _activePointerId != pt.PointerId)
         {
@@ -895,7 +912,7 @@ public sealed partial class CanvasControl : UserControl
                     double startA = _rotateStartPointerAngle ?? curAngle;
                     _rotateStartPointerAngle = startA;
                     double nextScreen = _rotateStartScreen + (curAngle - startA);
-                    if (IsKeyDown(VirtualKey.Shift))
+                    if (e.Modifiers.HasFlag(VirtualKeyModifiers.Shift))
                     {
                         nextScreen = Math.Round(nextScreen / (Math.PI / 12.0)) * (Math.PI / 12.0);
                     }
@@ -923,12 +940,12 @@ public sealed partial class CanvasControl : UserControl
                 break;
 
             case GestureState.Gradient:
-                _gradientEndDoc = ConstrainGradientEnd(doc, _gradientStartDoc, IsKeyDown(VirtualKey.Shift));
+                _gradientEndDoc = ConstrainGradientEnd(doc, _gradientStartDoc, e.Modifiers.HasFlag(VirtualKeyModifiers.Shift));
                 UpdateGradientOverlay();
                 break;
 
             case GestureState.Transform:
-                DragTransform(doc, IsKeyDown(VirtualKey.Shift), IsKeyDown(VirtualKey.Menu));
+                DragTransform(doc, e.Modifiers.HasFlag(VirtualKeyModifiers.Shift), e.Modifiers.HasFlag(VirtualKeyModifiers.Menu));
                 RequestFrame();
                 break;
 
@@ -940,15 +957,18 @@ public sealed partial class CanvasControl : UserControl
                 }
                 break;
         }
-        e.Handled = true;
+        e.MarkHandled();
     }
 
-    private void OnSurfacePointerReleased(object sender, PointerRoutedEventArgs e)
+    private void OnSurfacePointerReleased(object sender, PointerRoutedEventArgs e) =>
+        HandlePointerReleased(new CanvasPointerEvent(SurfacePanel, e));
+
+    private void HandlePointerReleased(CanvasPointerEvent e)
     {
         if (_viewModel == null) return;
-        PointerPoint pt = e.GetCurrentPoint(SurfacePanel);
+        var pt = e.Current;
         if (_activePointerId != pt.PointerId) return;
-        UpdatePointerHover(e, pt);
+        UpdatePointerHover(pt);
 
         Point view = pt.Position;
         Point doc = ViewToDoc(view);
@@ -963,9 +983,7 @@ public sealed partial class CanvasControl : UserControl
                 break;
 
             case GestureState.Willow:
-                _willowDocPoints.Add(doc);
-                InkPoint endPt = new((float)doc.X, (float)doc.Y);
-                _viewModel.Session.AppendWillow([endPt]);
+                PushIntermediateWillowPoints(e);
                 _viewModel.Session.FinishWillow();
                 _willowDocPoints.Clear();
                 _overlay.UpdateWillowPolygon(null);
@@ -989,7 +1007,7 @@ public sealed partial class CanvasControl : UserControl
                 break;
 
             case GestureState.Gradient:
-                _gradientEndDoc = ConstrainGradientEnd(doc, _gradientStartDoc, IsKeyDown(VirtualKey.Shift));
+                _gradientEndDoc = ConstrainGradientEnd(doc, _gradientStartDoc, e.Modifiers.HasFlag(VirtualKeyModifiers.Shift));
                 if (double.Hypot(_gradientEndDoc.X - _gradientStartDoc.X, _gradientEndDoc.Y - _gradientStartDoc.Y) * _zoom >= 2.0)
                 {
                     var stops = _viewModel.GetNativeGradientStops();
@@ -1037,10 +1055,10 @@ public sealed partial class CanvasControl : UserControl
         _gesture = GestureState.Idle;
         _activePointerId = null;
         _hasLastPenSample = false;
-        SurfacePanel.ReleasePointerCapture(e.Pointer);
+        e.Release();
         UpdateHoverTipDirection();
         RefreshCursorOverlay();
-        e.Handled = true;
+        e.MarkHandled();
     }
 
     private void OnSurfacePointerCanceled(object sender, PointerRoutedEventArgs e)
@@ -1063,7 +1081,7 @@ public sealed partial class CanvasControl : UserControl
     private void OnSurfacePointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         PointerPoint pt = e.GetCurrentPoint(SurfacePanel);
-        UpdatePointerHover(e, pt);
+        UpdatePointerHover(CanvasPoint.Read(pt));
         if (_gesture == GestureState.Idle) UpdateHoverTipDirection();
         RefreshCursorOverlay();
         int delta = pt.Properties.MouseWheelDelta;
@@ -1121,19 +1139,21 @@ public sealed partial class CanvasControl : UserControl
         QueueViewportUpdate();
     }
 
-    private void PushIntermediatePenSamples(PointerRoutedEventArgs e)
+    private void PushIntermediatePenSamples(CanvasPointerEvent e)
     {
         if (_viewModel == null) return;
-        IList<PointerPoint> raw = e.GetIntermediatePoints(SurfacePanel);
-        if (raw.Count == 0) return;
-
-        int count = raw.Count;
-        Span<InkPenSample> batch = count <= 64 ? stackalloc InkPenSample[count] : new InkPenSample[count];
-        bool newestFirst = count > 1 && raw[0].Timestamp > raw[count - 1].Timestamp;
-        for (int i = 0; i < count; i++)
+        var raw = e.GetHistory();
+        int capacity = raw.Length + 1;
+        Span<InkPenSample> buffer = capacity <= 65 ? stackalloc InkPenSample[capacity] : new InkPenSample[capacity];
+        int written = 0;
+        foreach (var point in e.ContactHistory(raw))
         {
-            batch[i] = ToPenSample(raw[newestFirst ? count - 1 - i : i]);
+            var sample = ToPenSample(point);
+            if (_hasLastPenSample && sample.Timestamp < _lastPenSample.Timestamp) continue;
+            buffer[written++] = sample;
         }
+        if (written == 0) return;
+        var batch = buffer[..written];
         _lastPenSample = batch[^1];
         _hasLastPenSample = true;
         _viewModel.Session.PushStrokeSamples(batch, out _lastStrokeAngle);
@@ -1145,21 +1165,21 @@ public sealed partial class CanvasControl : UserControl
         RequestFrame();
     }
 
-    private void PushIntermediateWillowPoints(PointerRoutedEventArgs e)
+    private void PushIntermediateWillowPoints(CanvasPointerEvent e)
     {
         if (_viewModel == null) return;
-        IList<PointerPoint> raw = e.GetIntermediatePoints(SurfacePanel);
-        if (raw.Count == 0) return;
-        int count = raw.Count;
-        Span<InkPoint> pts = count <= 64 ? stackalloc InkPoint[count] : new InkPoint[count];
-        bool newestFirst = count > 1 && raw[0].Timestamp > raw[count - 1].Timestamp;
-        for (int i = 0; i < count; i++)
+        var raw = e.GetHistory();
+        int capacity = raw.Length + 1;
+        Span<InkPoint> points = capacity <= 65 ? stackalloc InkPoint[capacity] : new InkPoint[capacity];
+        int written = 0;
+        foreach (var point in e.ContactHistory(raw))
         {
-            Point doc = ViewToDoc(raw[newestFirst ? count - 1 - i : i].Position);
+            Point doc = ViewToDoc(point.Position);
             _willowDocPoints.Add(doc);
-            pts[i] = new InkPoint((float)doc.X, (float)doc.Y);
+            points[written++] = new InkPoint((float)doc.X, (float)doc.Y);
         }
-        _viewModel.Session.AppendWillow(pts);
+        if (written == 0) return;
+        _viewModel.Session.AppendWillow(points[..written]);
         RequestFrame();
     }
 
@@ -1245,7 +1265,7 @@ public sealed partial class CanvasControl : UserControl
         {
             if (_gesture == GestureState.Paint)
             {
-                _viewModel.Session.EndStroke();
+                _viewModel.Session.CancelStroke();
                 _viewModel.SyncFromEngine();
             }
             else if (_gesture == GestureState.Willow)
@@ -1438,7 +1458,7 @@ public sealed partial class CanvasControl : UserControl
         }
     }
 
-    private void UpdatePointerHover(PointerRoutedEventArgs e, PointerPoint point)
+    private void UpdatePointerHover(CanvasPoint point)
     {
         if (point.PointerDeviceType == PointerDeviceType.Touch && _activePointerId is { } activeId && activeId != point.PointerId)
             return;
@@ -1452,7 +1472,7 @@ public sealed partial class CanvasControl : UserControl
 
         // Capture routes moves over sibling controls to SurfacePanel. Use the real hit target for the pen tip.
         if (point.PointerDeviceType == PointerDeviceType.Pen && _activePointerId == point.PointerId &&
-            !IsSurfaceAtPoint(e.GetCurrentPoint(null).Position))
+            !IsSurfaceAtPoint(SurfacePanel.TransformToVisual(null).TransformPoint(p)))
         {
             ClearPointerHover();
             return;
@@ -1471,10 +1491,10 @@ public sealed partial class CanvasControl : UserControl
         if (_viewModel == null) return;
         var profile = _viewModel.BrushProfile;
         float? direction = null;
-        if (_hoverPoint is { PointerDeviceType: PointerDeviceType.Pen } point && !point.Properties.IsEraser &&
+        if (_hoverPoint is { PointerDeviceType: PointerDeviceType.Pen } point && !point.IsEraser &&
             _viewModel.ActiveTool == InkTool.Brush && profile.IsFollowDirection && IsDocPointInBounds(ViewToDoc(point.Position)))
         {
-            var (tiltX, tiltY) = DocumentTilt(point.Properties);
+            var (tiltX, tiltY) = DocumentTilt(point);
             direction = OverlayRenderer.ComputeTiltDirection(profile, _viewModel.BrushFamily, tiltX, tiltY);
         }
         _viewModel.LiveTipDirectionRadians = direction;
@@ -1491,6 +1511,7 @@ public sealed partial class CanvasControl : UserControl
     {
         if (_isPenCursorSuppressed == suppressed) return;
         ProtectedCursor = suppressed ? TransparentPenCursor.Value : null;
+        _penInput?.SetCursorSuppressed(suppressed);
         _isPenCursorSuppressed = suppressed;
     }
 
@@ -1521,12 +1542,12 @@ public sealed partial class CanvasControl : UserControl
             return;
         }
 
-        if (!painting && isPen && point.Properties.IsEraser) tool = InkTool.Eraser;
+        if (!painting && isPen && point.IsEraser) tool = InkTool.Eraser;
         float size = tool == InkTool.Eraser ? viewModel.EraserSize : viewModel.BrushSize;
         var profile = tool == InkTool.Eraser
             ? new InkBrushProfile { TipShape = InkBrushTipShape.Round, Roundness = 1f, Hardness = viewModel.EraserHardness, PressureSizeEnabled = viewModel.EraserPressureSize ? (byte)1 : (byte)0 }
             : viewModel.BrushProfile;
-        var (tiltX, tiltY) = isPen ? DocumentTilt(point.Properties) : (0f, 0f);
+        var (tiltX, tiltY) = isPen ? DocumentTilt(point) : (0f, 0f);
 
         _overlay.UpdateBrushCursor(
             p,
@@ -1534,7 +1555,7 @@ public sealed partial class CanvasControl : UserControl
             tool,
             viewModel.BrushFamily,
             profile,
-            painting && isPen ? Math.Clamp(point.Properties.Pressure, 0.001f, 1f) : 1f,
+            painting && isPen ? Math.Clamp(point.Pressure, 0.001f, 1f) : 1f,
             tiltX,
             tiltY,
             _lastStrokeAngle,

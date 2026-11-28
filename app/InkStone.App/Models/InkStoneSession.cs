@@ -141,12 +141,15 @@ public sealed unsafe class InkStoneSession : IDisposable
         }
     }
 
-    public InkStatus RenderIfDirty()
+    public InkStatus RenderIfDirty(out bool presented)
     {
         lock (_sync)
         {
+            presented = false;
             if (_engine == 0) return InkStatus.ErrInvalidState;
-            return InkStoneNative.inkstone_present_render_if_dirty(_engine, out _);
+            var status = InkStoneNative.inkstone_present_render_if_dirty(_engine, out byte result);
+            presented = result != 0;
+            return status;
         }
     }
 
