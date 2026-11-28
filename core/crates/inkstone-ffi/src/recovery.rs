@@ -1,9 +1,9 @@
 //! Immutable CPU snapshots allow compression and atomic file replacement off the UI thread.
+use crate::{ffi_types::*, InkEngine};
+use inkstone_engine::InkError;
+use inkstone_io::{write_inkstone, PaintingDocument};
 use std::os::raw::c_char;
 use std::path::Path;
-use inkstone_engine::InkError;
-use inkstone_io::{PaintingDocument, write_inkstone};
-use crate::{InkEngine, ffi_types::*};
 
 pub struct InkRecoverySnapshot(PaintingDocument);
 
@@ -12,7 +12,9 @@ pub struct InkRecoverySnapshot(PaintingDocument);
 #[no_mangle]
 pub unsafe extern "C" fn inkstone_engine_check_device(engine: *const InkEngine) -> InkStatus {
     ffi_guard(|| {
-        let engine = engine.as_ref().ok_or_else(|| InkError::NullPointer("engine".into()))?;
+        let engine = engine
+            .as_ref()
+            .ok_or_else(|| InkError::NullPointer("engine".into()))?;
         engine.inner.lock().gpu.ctx.check_device()?;
         Ok(())
     })
@@ -48,7 +50,10 @@ pub unsafe extern "C" fn inkstone_doc_capture_recovery(
 /// Transfer ownership of a snapshot returned by `inkstone_doc_capture_recovery`.
 /// It is consumed even on error. The path must be NUL-terminated UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn inkstone_doc_write_recovery(snapshot: *mut InkRecoverySnapshot, utf8_path: *const c_char) -> InkStatus {
+pub unsafe extern "C" fn inkstone_doc_write_recovery(
+    snapshot: *mut InkRecoverySnapshot,
+    utf8_path: *const c_char,
+) -> InkStatus {
     ffi_guard(|| {
         if snapshot.is_null() {
             return Err(InkError::NullPointer("snapshot".into()));
@@ -63,9 +68,14 @@ pub unsafe extern "C" fn inkstone_doc_write_recovery(snapshot: *mut InkRecoveryS
 /// # Safety
 /// The engine must remain live and the path must reference a NUL-terminated UTF-8 string.
 #[no_mangle]
-pub unsafe extern "C" fn inkstone_doc_restore_recovery(engine: *mut InkEngine, utf8_path: *const c_char) -> InkStatus {
+pub unsafe extern "C" fn inkstone_doc_restore_recovery(
+    engine: *mut InkEngine,
+    utf8_path: *const c_char,
+) -> InkStatus {
     ffi_guard(|| {
-        let engine = engine.as_ref().ok_or_else(|| InkError::NullPointer("engine".into()))?;
+        let engine = engine
+            .as_ref()
+            .ok_or_else(|| InkError::NullPointer("engine".into()))?;
         let path = cstr_to_str(utf8_path, "utf8_path")?;
         let mut eng = engine.inner.lock();
         eng.open_inkstone(Path::new(path))?;
