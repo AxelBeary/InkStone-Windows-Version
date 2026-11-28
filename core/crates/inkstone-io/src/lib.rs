@@ -7,6 +7,7 @@
 //! - Banded/streaming PNG, JPEG, TIFF, BMP, and WebP import & export
 //! - Gallery `ProjectLibrary`, custom `BrushPresetStore`, canvas templates, and `WorkspaceState`
 
+pub mod brush_import;
 pub mod error;
 pub mod image_io;
 pub mod library;
