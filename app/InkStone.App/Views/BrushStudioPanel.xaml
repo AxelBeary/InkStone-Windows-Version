@@ -191,26 +191,13 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Spacing="2">
-                        <Grid>
-                            <TextBlock Text="流量" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
-                            <TextBlock x:Name="FlowValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </Grid>
-                        <Slider x:Name="FlowSlider" Minimum="1" Maximum="100" ValueChanged="OnFlowChanged" AutomationProperties.Name="流量" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Spacing="2">
-                        <Grid>
-                            <TextBlock Text="平滑度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
-                            <TextBlock x:Name="SmoothingValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </Grid>
-                        <Slider x:Name="SmoothingSlider" Minimum="0" Maximum="100" ValueChanged="OnSmoothingChanged" AutomationProperties.Name="平滑度" />
-                    </StackPanel>
-                </Grid>
+                <StackPanel Spacing="2">
+                    <Grid>
+                        <TextBlock Text="流量" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
+                        <TextBlock x:Name="FlowValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                    </Grid>
+                    <Slider x:Name="FlowSlider" Minimum="1" Maximum="100" ValueChanged="OnFlowChanged" AutomationProperties.Name="流量" />
+                </StackPanel>
 
                 <!-- Charcoal Grain Controls (Visible when TipShape == Grain) -->
                 <Grid x:Name="GrainControlsPanel" Visibility="Collapsed" ColumnSpacing="10">
@@ -311,6 +298,31 @@
                     Checked="OnTiltToggled"
                     Unchecked="OnTiltToggled"
                     AutomationProperties.Name="倾角感应" />
+
+                <Expander Header="笔迹优化" IsExpanded="False"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          AutomationProperties.AutomationId="StrokeOptimization">
+                    <StackPanel Spacing="6">
+                        <CheckBox x:Name="SmoothingCheck" Content="自适应平滑"
+                                  Checked="OnSmoothingToggled" Unchecked="OnSmoothingToggled"
+                                  ToolTipService.ToolTip="慢画时抑制抖动，快画时更紧密地跟随笔尖" />
+                        <Grid>
+                            <TextBlock Text="平滑强度" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <TextBlock x:Name="SmoothingValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="SmoothingSlider" Minimum="1" Maximum="100" Value="45"
+                                ValueChanged="OnSmoothingChanged" AutomationProperties.Name="平滑强度" />
+                        <CheckBox x:Name="PredictionCheck" Content="笔迹预测"
+                                  Checked="OnPredictionToggled" Unchecked="OnPredictionToggled"
+                                  ToolTipService.ToolTip="临时预览笔尖接下来的轨迹，收到实测位置后更新" />
+                        <Grid>
+                            <TextBlock Text="预测时长" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <TextBlock x:Name="PredictionValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Grid>
+                        <Slider x:Name="PredictionSlider" Minimum="1" Maximum="24" Value="8"
+                                ValueChanged="OnPredictionChanged" AutomationProperties.Name="预测时长（毫秒）" />
+                    </StackPanel>
+                </Expander>
             </StackPanel>
         </ScrollViewer>
     </Grid>

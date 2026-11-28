@@ -300,7 +300,8 @@ pub struct InkBrushProfile {
     pub pressure_flow_enabled: InkBool,
     pub pressure_opacity_enabled: InkBool,
     pub tilt_enabled: InkBool,
-    pub _pad: [u8; 3],
+    pub prediction_ms: u8,
+    pub _pad: [u8; 2],
 }
 
 impl From<BrushProfile> for InkBrushProfile {
@@ -324,7 +325,8 @@ impl From<BrushProfile> for InkBrushProfile {
             pressure_flow_enabled: u8::from(p.pressure_flow_enabled),
             pressure_opacity_enabled: u8::from(p.pressure_opacity_enabled),
             tilt_enabled: u8::from(p.tilt_enabled),
-            _pad: [0; 3],
+            prediction_ms: p.prediction_ms,
+            _pad: [0; 2],
         }
     }
 }
@@ -352,6 +354,7 @@ impl TryFrom<InkBrushProfile> for BrushProfile {
             pressure_opacity_enabled: p.pressure_opacity_enabled != 0,
             tilt_enabled: p.tilt_enabled != 0,
             smoothing: p.smoothing.clamp(0.0, 1.0),
+            prediction_ms: p.prediction_ms.min(24),
             grain: CharcoalGrain {
                 intensity: p.grain_intensity.clamp(0.0, 1.0),
                 size: p.grain_size.clamp(1.0, 4.0),

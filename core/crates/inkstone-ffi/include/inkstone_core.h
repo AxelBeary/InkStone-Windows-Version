@@ -309,7 +309,8 @@ typedef struct InkBrushProfile {
     InkBool pressure_flow_enabled;
     InkBool pressure_opacity_enabled;
     InkBool tilt_enabled;
-    uint8_t _pad[3];
+    uint8_t prediction_ms;          /* Display-only lead [0, 24] ms; zero disables prediction */
+    uint8_t _pad[2];
 } InkBrushProfile;
 
 typedef struct InkBrushSettings {

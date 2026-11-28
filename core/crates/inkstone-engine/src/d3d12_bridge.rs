@@ -797,7 +797,7 @@ impl D3D12Engine {
 
     /// Zero-readback offscreen render into a persistent D3D12 render target (for GPU benchmarks).
     pub fn render_to_texture(&mut self, target: &Arc<GpuTexture>) -> InkResult<()> {
-        self.with_present_frame(target.width, target.height, |gpu, batch, frame| {
+        self.with_present_frame(target.width, target.height, false, |gpu, batch, frame| {
             let scene = build_render_scene(frame);
             let pre = if batch.is_empty() { None } else { Some(batch) };
             Ok(gpu.ctx.render_scene_to_texture(target, pre, &scene)?)

@@ -366,7 +366,8 @@ public unsafe struct InkBrushProfile
     public byte PressureFlowEnabled;
     public byte PressureOpacityEnabled;
     public byte TiltEnabled;
-    private fixed byte _pad[3];
+    public byte PredictionMs;
+    private fixed byte _pad[2];
 
     public bool IsFollowDirection { readonly get => FollowDirection != 0; set => FollowDirection = value ? (byte)1 : (byte)0; }
     public bool IsPressureSizeEnabled { readonly get => PressureSizeEnabled != 0; set => PressureSizeEnabled = value ? (byte)1 : (byte)0; }

@@ -395,6 +395,7 @@ public sealed class BrushPresetModel
     public string Id { get; init; } = string.Empty;
     public string Title { get; set; } = string.Empty;
     public InkBrushPresetGroup Group { get; init; }
+    public string Folder { get; set; } = string.Empty;
     public InkBrushFamily Family { get; init; }
     public float Size { get; init; }
     public float Opacity { get; init; } = 1f;
@@ -578,6 +579,12 @@ public sealed class WorkspaceStateModel
 {
     [JsonPropertyName("currentBrush")]
     public string CurrentBrush { get; set; } = "nineteen";
+
+    [JsonPropertyName("brushSmoothing")]
+    public float? BrushSmoothing { get; set; }
+
+    [JsonPropertyName("brushPredictionMs")]
+    public byte? BrushPredictionMs { get; set; }
 
     [JsonPropertyName("foregroundHex")]
     public string ForegroundHex { get; set; } = "#364D56";

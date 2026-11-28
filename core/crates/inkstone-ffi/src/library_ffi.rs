@@ -72,6 +72,7 @@ fn recipe_from_ffi(settings: &InkBrushSettings) -> Result<IoBrushRecipe, InkErro
             flow_pressure_curve: p.flow_pressure_curve,
             tilt_enabled: p.tilt_enabled,
             smoothing: p.smoothing,
+            prediction_ms: p.prediction_ms,
             charcoal_grain: Some(IoGrain {
                 intensity: p.grain.intensity,
                 size: p.grain.size,

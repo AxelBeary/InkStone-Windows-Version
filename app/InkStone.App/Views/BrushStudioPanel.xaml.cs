@@ -123,8 +123,13 @@ public sealed partial class BrushStudioPanel : UserControl
         FlowSlider.Value = p.Flow * 100.0;
         FlowValueText.Text = $"{(int)MathF.Round(p.Flow * 100f)}%";
 
-        SmoothingSlider.Value = p.Smoothing * 100.0;
-        SmoothingValueText.Text = $"{(int)MathF.Round(p.Smoothing * 100f)}%";
+        SmoothingCheck.IsChecked = SmoothingSlider.IsEnabled = p.Smoothing > 0;
+        if (SmoothingSlider.IsEnabled) SmoothingSlider.Value = p.Smoothing * 100.0;
+        SmoothingValueText.Text = SmoothingSlider.IsEnabled ? $"{SmoothingSlider.Value:F0}%" : "关";
+
+        PredictionCheck.IsChecked = PredictionSlider.IsEnabled = p.PredictionMs > 0;
+        if (PredictionSlider.IsEnabled) PredictionSlider.Value = p.PredictionMs;
+        PredictionValueText.Text = PredictionSlider.IsEnabled ? $"{p.PredictionMs} ms" : "关";
 
         bool showGrain = p.TipShape == InkBrushTipShape.Grain;
         GrainControlsPanel.Visibility = showGrain ? Visibility.Visible : Visibility.Collapsed;
@@ -254,6 +259,15 @@ public sealed partial class BrushStudioPanel : UserControl
 
     private void OnFlowChanged(object sender, RangeBaseValueChangedEventArgs e) =>
         MutateProfile(p => { p.Flow = Math.Clamp((float)(e.NewValue / 100.0), 0.01f, 1.0f); return p; });
+
+    private void OnSmoothingToggled(object sender, RoutedEventArgs e) =>
+        MutateProfile(p => { p.Smoothing = SmoothingCheck.IsChecked == true ? (float)(SmoothingSlider.Value / 100.0) : 0f; return p; });
+
+    private void OnPredictionToggled(object sender, RoutedEventArgs e) =>
+        MutateProfile(p => { p.PredictionMs = PredictionCheck.IsChecked == true ? (byte)PredictionSlider.Value : (byte)0; return p; });
+
+    private void OnPredictionChanged(object sender, RangeBaseValueChangedEventArgs e) =>
+        MutateProfile(p => { p.PredictionMs = (byte)Math.Clamp(e.NewValue, 1, 24); return p; });
 
     private void OnSmoothingChanged(object sender, RangeBaseValueChangedEventArgs e) =>
         MutateProfile(p => { p.Smoothing = Math.Clamp((float)(e.NewValue / 100.0), 0f, 1f); return p; });

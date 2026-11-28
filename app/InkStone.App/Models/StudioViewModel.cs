@@ -47,6 +47,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         InitializeFactoryPalettes();
         InitializeGradientPresets();
         InitializeFactoryBrushPresets();
+        LoadCustomBrushPresets();
         LoadWorkspaceState();
         ApplyActiveBrushToEngine();
         RefreshTemplates(2560, 1440);
@@ -1594,6 +1595,10 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             if (_presetById.ContainsKey(state.CurrentBrush))
             {
                 SelectBrushPreset(state.CurrentBrush);
+                var profile = BrushProfile;
+                if (state.BrushSmoothing is { } strength) profile.Smoothing = Math.Clamp(strength, 0f, 1f);
+                if (state.BrushPredictionMs is { } lead) profile.PredictionMs = Math.Min(lead, (byte)24);
+                BrushProfile = profile;
             }
         }
         catch { }
@@ -1788,6 +1793,8 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             var state = new WorkspaceStateModel
             {
                 CurrentBrush = SelectedPresetId,
+                BrushSmoothing = BrushProfile.Smoothing,
+                BrushPredictionMs = BrushProfile.PredictionMs,
                 ForegroundHex = (_savedPaintingColors?.Foreground ?? ForegroundColor).Hex,
                 BackgroundHex = (_savedPaintingColors?.Background ?? BackgroundColor).Hex,
                 RecentHex = RecentColors.Select(c => c.Hex).ToList(),
