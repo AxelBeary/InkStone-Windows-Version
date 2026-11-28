@@ -104,7 +104,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     public partial double InspectorWidth { get; set; } = 304;
 
     [ObservableProperty]
-    public partial int UpperInspectorTabIndex { get; set; } // 0 = Color, 1 = Tool / Brush Studio / Gradient
+    public partial int UpperInspectorTabIndex { get; set; } // Color, tool parameters (brush or gradient), stroke optimization
 
     [ObservableProperty]
     public partial int LowerInspectorTabIndex { get; set; } // 0 = Layers, 1 = Brush Library
@@ -603,6 +603,12 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             SelectBrushPreset(preset.Id);
             RaiseNotification($"已重置笔刷「{preset.Title}」");
         }
+    }
+
+    internal void EditBrushProfile(Func<InkBrushProfile, InkBrushProfile> mutator)
+    {
+        if (ActiveTool != InkTool.Brush) SelectTool(InkTool.Brush);
+        UpdateBrushProfile(mutator);
     }
 
     public void UpdateBrushProfile(Func<InkBrushProfile, InkBrushProfile> mutator)

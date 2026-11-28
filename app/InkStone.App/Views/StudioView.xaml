@@ -130,7 +130,7 @@
                     <RowDefinition x:Name="LowerInspectorRow" Height="*" MinHeight="180" />
                 </Grid.RowDefinitions>
 
-                <!-- Upper Inspector Section: Color / Brush Studio / Gradient -->
+                <!-- Upper inspector tabs -->
                 <Grid Grid.Row="0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -148,8 +148,10 @@
                             SelectionChanged="UpperSelectorBar_SelectionChanged"
                             AutomationProperties.AutomationId="InspectorUpperTabs"
                             AutomationProperties.Name="检查器上部选项卡">
-                            <SelectorBarItem x:Name="TabColorItem" Text="颜色" IsSelected="True" />
-                            <SelectorBarItem x:Name="TabToolItem" Text="笔刷设置" />
+                            <SelectorBarItem x:Name="TabColorItem" Text="颜色" Padding="8,10,8,7" IsSelected="True" />
+                            <SelectorBarItem x:Name="TabToolItem" Text="笔刷设置" Padding="8,10,8,7" />
+                            <SelectorBarItem x:Name="TabStrokeItem" Text="笔迹优化" Padding="8,10,8,7"
+                                             AutomationProperties.AutomationId="TabStrokeOptimization" />
                         </SelectorBar>
 
                         <Button
@@ -172,6 +174,7 @@
                     <Grid x:Name="UpperPanelHost" Grid.Row="1">
                         <ContentPresenter x:Name="ColorPanelSlot" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                         <ContentPresenter x:Name="BrushStudioPanelSlot" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                        <ContentPresenter x:Name="StrokeOptimizationSlot" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                         <ContentPresenter x:Name="GradientPanelSlot" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
 
                         <StackPanel

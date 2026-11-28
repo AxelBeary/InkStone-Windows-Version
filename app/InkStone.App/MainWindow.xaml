@@ -342,6 +342,7 @@
                         <MenuFlyoutSubItem Text="悬浮工具面板">
                             <MenuFlyoutItem Text="悬浮颜色面板" Tag="Color" Click="MenuDetachPanel_Click" />
                             <MenuFlyoutItem Text="悬浮笔刷设置" Tag="Parameters" Click="MenuDetachPanel_Click" />
+                            <MenuFlyoutItem Text="悬浮笔迹优化" Tag="StrokeOptimization" Click="MenuDetachPanel_Click" />
                             <MenuFlyoutItem Text="悬浮图层面板" Tag="Layers" Click="MenuDetachPanel_Click" />
                             <MenuFlyoutItem Text="悬浮笔刷库" Tag="Library" Click="MenuDetachPanel_Click" />
                         </MenuFlyoutSubItem>

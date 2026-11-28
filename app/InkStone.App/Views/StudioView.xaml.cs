@@ -31,6 +31,7 @@ public sealed partial class StudioView : UserControl
 
     private ColorStudioPanel? _colorPanel;
     private BrushStudioPanel? _brushStudioPanel;
+    private StrokeOptimizationPanel? _strokeOptimizationPanel;
     private GradientPanel? _gradientPanel;
     private LayersPanel? _layersPanel;
     private BrushLibraryPanel? _brushLibraryPanel;
@@ -65,12 +66,14 @@ public sealed partial class StudioView : UserControl
 
         _colorPanel = new ColorStudioPanel { ViewModel = viewModel };
         _brushStudioPanel = new BrushStudioPanel { ViewModel = viewModel };
+        _strokeOptimizationPanel = new StrokeOptimizationPanel(viewModel);
         _gradientPanel = new GradientPanel { ViewModel = viewModel };
         _layersPanel = new LayersPanel { ViewModel = viewModel };
         _brushLibraryPanel = new BrushLibraryPanel { ViewModel = viewModel };
 
         ColorPanelSlot.Content = _colorPanel;
         BrushStudioPanelSlot.Content = _brushStudioPanel;
+        StrokeOptimizationSlot.Content = _strokeOptimizationPanel;
         GradientPanelSlot.Content = _gradientPanel;
         LayersPanelSlot.Content = _layersPanel;
         BrushLibraryPanelSlot.Content = _brushLibraryPanel;
@@ -400,10 +403,8 @@ public sealed partial class StudioView : UserControl
 
         TabToolItem.Text = _viewModel.ActiveTool == InkTool.Gradient ? "渐变" : "笔刷设置";
 
-        if (_viewModel.UpperInspectorTabIndex == 0 && !TabColorItem.IsSelected)
-            UpperSelectorBar.SelectedItem = TabColorItem;
-        else if (_viewModel.UpperInspectorTabIndex == 1 && !TabToolItem.IsSelected)
-            UpperSelectorBar.SelectedItem = TabToolItem;
+        var upperTab = UpperSelectorBar.Items[_viewModel.UpperInspectorTabIndex];
+        if (UpperSelectorBar.SelectedItem != upperTab) UpperSelectorBar.SelectedItem = upperTab;
 
         if (_viewModel.LowerInspectorTabIndex == 0 && !TabLayersItem.IsSelected)
             LowerSelectorBar.SelectedItem = TabLayersItem;
@@ -416,7 +417,8 @@ public sealed partial class StudioView : UserControl
     }
 
     private StudioPanelKind CurrentUpperKind() =>
-        UpperSelectorBar.SelectedItem == TabColorItem ? StudioPanelKind.Color : StudioPanelKind.Parameters;
+        UpperSelectorBar.SelectedItem == TabStrokeItem ? StudioPanelKind.StrokeOptimization :
+        UpperSelectorBar.SelectedItem == TabToolItem ? StudioPanelKind.Parameters : StudioPanelKind.Color;
 
     private StudioPanelKind CurrentLowerKind() =>
         LowerSelectorBar.SelectedItem == TabLibraryItem ? StudioPanelKind.Library : StudioPanelKind.Layers;
@@ -424,14 +426,13 @@ public sealed partial class StudioView : UserControl
     private void UpdatePanelSlotVisibility()
     {
         if (_viewModel == null) return;
-        bool isColorTab = UpperSelectorBar.SelectedItem == TabColorItem;
-        bool isGradient = !isColorTab && _viewModel.ActiveTool == InkTool.Gradient;
-        bool upperDetached = isColorTab
-            ? _floatingWindows.ContainsKey(StudioPanelKind.Color)
-            : (!isGradient && _floatingWindows.ContainsKey(StudioPanelKind.Parameters));
+        var upperKind = CurrentUpperKind();
+        bool isGradient = upperKind == StudioPanelKind.Parameters && _viewModel.ActiveTool == InkTool.Gradient;
+        bool upperDetached = !isGradient && _floatingWindows.ContainsKey(upperKind);
 
-        ColorPanelSlot.Visibility = (isColorTab && !upperDetached) ? Visibility.Visible : Visibility.Collapsed;
-        BrushStudioPanelSlot.Visibility = (!isColorTab && !isGradient && !upperDetached) ? Visibility.Visible : Visibility.Collapsed;
+        ColorPanelSlot.Visibility = upperKind == StudioPanelKind.Color && !upperDetached ? Visibility.Visible : Visibility.Collapsed;
+        BrushStudioPanelSlot.Visibility = upperKind == StudioPanelKind.Parameters && !isGradient && !upperDetached ? Visibility.Visible : Visibility.Collapsed;
+        StrokeOptimizationSlot.Visibility = upperKind == StudioPanelKind.StrokeOptimization && !upperDetached ? Visibility.Visible : Visibility.Collapsed;
         GradientPanelSlot.Visibility = isGradient ? Visibility.Visible : Visibility.Collapsed;
         UpperDetachedNotice.Visibility = upperDetached ? Visibility.Visible : Visibility.Collapsed;
         DetachUpperButton.IsEnabled = !isGradient && !upperDetached;
@@ -461,6 +462,7 @@ public sealed partial class StudioView : UserControl
         {
             StudioPanelKind.Color => DetachFromSlot(ColorPanelSlot, _colorPanel),
             StudioPanelKind.Parameters => DetachFromSlot(BrushStudioPanelSlot, _brushStudioPanel),
+            StudioPanelKind.StrokeOptimization => DetachFromSlot(StrokeOptimizationSlot, _strokeOptimizationPanel),
             StudioPanelKind.Layers => DetachFromSlot(LayersPanelSlot, _layersPanel),
             StudioPanelKind.Library => DetachFromSlot(BrushLibraryPanelSlot, _brushLibraryPanel),
             _ => null,
@@ -506,6 +508,10 @@ public sealed partial class StudioView : UserControl
             case StudioPanelKind.Parameters:
                 BrushStudioPanelSlot.Content = content ?? _brushStudioPanel;
                 UpperSelectorBar.SelectedItem = TabToolItem;
+                break;
+            case StudioPanelKind.StrokeOptimization:
+                StrokeOptimizationSlot.Content = content ?? _strokeOptimizationPanel;
+                UpperSelectorBar.SelectedItem = TabStrokeItem;
                 break;
             case StudioPanelKind.Layers:
                 LayersPanelSlot.Content = content ?? _layersPanel;
@@ -585,9 +591,9 @@ public sealed partial class StudioView : UserControl
 
     private void UpperSelectorBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (_viewModel != null)
+        if (_viewModel != null && sender.SelectedItem is { } selected)
         {
-            _viewModel.UpperInspectorTabIndex = sender.SelectedItem == TabColorItem ? 0 : 1;
+            _viewModel.UpperInspectorTabIndex = sender.Items.IndexOf(selected);
         }
         UpdatePanelSlotVisibility();
     }

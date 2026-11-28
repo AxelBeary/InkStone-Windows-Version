@@ -13,6 +13,7 @@ public enum StudioPanelKind
     Parameters = 1,
     Layers = 2,
     Library = 3,
+    StrokeOptimization = 4,
 }
 
 public enum ColorPickerMode
@@ -30,6 +31,7 @@ public static class StudioLabels
     {
         StudioPanelKind.Color => "颜色",
         StudioPanelKind.Parameters => "笔刷设置",
+        StudioPanelKind.StrokeOptimization => "笔迹优化",
         StudioPanelKind.Layers => "图层",
         StudioPanelKind.Library => "笔刷库",
         _ => string.Empty,
@@ -39,6 +41,7 @@ public static class StudioLabels
     {
         StudioPanelKind.Library => (342, 440),
         StudioPanelKind.Parameters => (320, 560),
+        StudioPanelKind.StrokeOptimization => (296, 300),
         StudioPanelKind.Color => (296, 440),
         StudioPanelKind.Layers => (296, 380),
         _ => (300, 400),

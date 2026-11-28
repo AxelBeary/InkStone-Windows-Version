@@ -1,0 +1,30 @@
+<UserControl
+    x:Class="InkStone.App.Views.StrokeOptimizationPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Loaded="OnLoaded" Unloaded="OnUnloaded">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Padding="12,8,12,12" Spacing="6">
+            <TextBlock Text="{Binding SelectedPresetTitle}" FontWeight="SemiBold"
+                       Margin="0,0,0,4" TextTrimming="CharacterEllipsis" />
+            <CheckBox x:Name="SmoothingCheck" Content="自适应平滑"
+                      Checked="OnSmoothingToggled" Unchecked="OnSmoothingToggled"
+                      ToolTipService.ToolTip="慢画时抑制抖动，快画时更紧密地跟随笔尖" />
+            <Grid>
+                <TextBlock Text="平滑强度" Style="{StaticResource CaptionTextBlockStyle}" />
+                <TextBlock x:Name="SmoothingValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+            </Grid>
+            <Slider x:Name="SmoothingSlider" Minimum="1" Maximum="100" Value="45"
+                    ValueChanged="OnSmoothingChanged" AutomationProperties.Name="平滑强度" />
+            <CheckBox x:Name="PredictionCheck" Content="笔迹预测"
+                      Checked="OnPredictionToggled" Unchecked="OnPredictionToggled"
+                      ToolTipService.ToolTip="临时预览笔尖接下来的轨迹，收到实测位置后更新" />
+            <Grid>
+                <TextBlock Text="预测时长" Style="{StaticResource CaptionTextBlockStyle}" />
+                <TextBlock x:Name="PredictionValueText" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" />
+            </Grid>
+            <Slider x:Name="PredictionSlider" Minimum="1" Maximum="24" Value="8"
+                    ValueChanged="OnPredictionChanged" AutomationProperties.Name="预测时长（毫秒）" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
