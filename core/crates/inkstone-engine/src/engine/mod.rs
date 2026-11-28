@@ -156,6 +156,20 @@ pub struct DocumentSummary {
     pub can_redo: bool,
 }
 
+struct BackgroundArchive {
+    in_past: bool,
+    worker: Option<std::thread::JoinHandle<InkResult<UndoArchive>>>,
+}
+
+impl Drop for BackgroundArchive {
+    fn drop(&mut self) {
+        // Engine teardown (including device recovery) must release the old GPU.
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 pub struct Engine<G: GpuBackend> {
     pub gpu: Arc<G>,
     pub doc: Painting<G::Texture>,
@@ -182,6 +196,9 @@ pub struct Engine<G: GpuBackend> {
     pub undo_store: UndoArchiveStore,
     pub hot_undo_limit: usize,
     draining_undo_history: bool,
+    pub background_undo: bool,
+    archive_ticket: u64,
+    archive_job: Option<BackgroundArchive>,
     pub(crate) blend_preview: Option<(Uuid, Blend)>,
     opacity_backdrop: Option<OpacityBackdrop<G::Texture>>,
     opacity_drag_before: Option<(Uuid, Snapshot<G::Texture>)>,
@@ -256,6 +273,9 @@ impl<G: GpuBackend> Engine<G> {
             undo_store: UndoArchiveStore::default(),
             hot_undo_limit: HOT_UNDO_BUDGET_BYTES,
             draining_undo_history: false,
+            background_undo: false,
+            archive_ticket: 0,
+            archive_job: None,
             blend_preview: None,
             opacity_backdrop: None,
             opacity_drag_before: None,
@@ -638,6 +658,31 @@ impl<G: GpuBackend> Engine<G> {
     /// keeping the nearest entry on each side hot as the adjacent anchor.
     pub fn trim_undo_memory(&mut self, under_pressure: bool) -> InkResult<()> {
         let limit = self.hot_undo_limit;
+        let mut archive_failed = false;
+        if let Some(job) = self.archive_job.as_mut() {
+            // Wait only when returning to synchronous mode or enforcing the hard limit.
+            // Two workers must never compress the same snapshot against the same disk budget.
+            let worker = job.worker.as_ref().unwrap();
+            let should_finish = !self.background_undo || under_pressure || worker.is_finished();
+            if !should_finish && self.hot_undo_cost() <= limit.saturating_add(HOT_UNDO_BUDGET_BYTES) {
+                return Ok(());
+            }
+            let mut job = self.archive_job.take().unwrap();
+            match job.worker.take().unwrap().join() {
+                Ok(Ok(archive)) => {
+                    let stack = if job.in_past { &mut self.past } else { &mut self.future };
+                    // Undo, redo, eviction or a new document can replace either side.
+                    if let Some(index) = stack.windows(2).position(|pair| {
+                        pair.iter().all(|entry| {
+                            entry.archive_ticket == self.archive_ticket && entry.hot_snapshot().is_some()
+                        })
+                    }) {
+                        stack[index].contents = HistoryContents::Cold(archive);
+                    }
+                }
+                _ => archive_failed = true,
+            }
+        }
         if under_pressure {
             self.draining_undo_history = true;
         }
@@ -665,6 +710,9 @@ impl<G: GpuBackend> Engine<G> {
                 self.draining_undo_history = false;
                 break;
             };
+            // Backpressure caps transient hot history. Explicit pressure uses the original trim.
+            let can_defer = self.background_undo && !self.draining_undo_history && !archive_failed
+                && self.hot_undo_cost() <= limit.saturating_add(HOT_UNDO_BUDGET_BYTES);
             let stack = if in_past {
                 &mut self.past
             } else {
@@ -672,6 +720,23 @@ impl<G: GpuBackend> Engine<G> {
             };
             let before = stack[idx].hot_snapshot().unwrap().clone();
             let adjacent = stack[idx + 1].hot_snapshot().unwrap().clone();
+            if can_defer {
+                let gpu = self.gpu.clone();
+                let budget = self.undo_store.budget.clone();
+                let ticket = self.archive_ticket.wrapping_add(1).max(1);
+                stack[idx].archive_ticket = ticket;
+                stack[idx + 1].archive_ticket = ticket;
+                let worker = std::thread::Builder::new()
+                    .name("InkStone undo archive".into())
+                    .spawn(move || UndoArchive::archive(&before, &adjacent, gpu.as_ref(), budget));
+                if let Ok(worker) = worker {
+                    self.archive_ticket = ticket;
+                    self.archive_job = Some(BackgroundArchive { in_past, worker: Some(worker) });
+                    break;
+                }
+                archive_failed = true;
+                continue;
+            }
             match UndoArchive::archive(
                 &before,
                 &adjacent,

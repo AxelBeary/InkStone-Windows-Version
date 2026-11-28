@@ -162,6 +162,27 @@ public sealed unsafe partial class InkStoneSession : IDisposable
         }
     }
 
+    private bool _backgroundUndo;
+    internal void SetBackgroundUndo(bool enabled)
+    {
+        lock (_sync)
+        {
+            if (_engine != 0 && InkStoneNative.inkstone_engine_background_undo(_engine, enabled ? (byte)1 : (byte)0) != InkStatus.Ok)
+                throw new InvalidOperationException("无法切换撤销归档模式。");
+            _backgroundUndo = enabled;
+        }
+    }
+
+    internal void PollBackgroundUndo()
+    {
+        if (!_backgroundUndo || !Monitor.TryEnter(_sync)) return;
+        try
+        {
+            if (_engine != 0) InkStoneNative.inkstone_engine_background_undo(_engine, 1);
+        }
+        finally { Monitor.Exit(_sync); }
+    }
+
     public void TrimMemory(bool underPressure)
     {
         lock (_sync)

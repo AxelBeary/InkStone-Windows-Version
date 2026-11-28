@@ -9,6 +9,7 @@ internal sealed class TouchpadRotation : IDisposable
 {
     private readonly nint _window;
     private readonly Func<Point, bool> _isOverCanvas;
+    private readonly Func<nint, bool> _isNativeCanvas;
     private readonly Action<double> _rotate;
     private readonly IDisposable? _input;
     private nint _device;
@@ -17,10 +18,11 @@ internal sealed class TouchpadRotation : IDisposable
     private double _lastAngle, _pendingAngle;
     private bool _tracking, _rotating, _ignorePair;
 
-    internal TouchpadRotation(nint window, Func<Point, bool> isOverCanvas, Action<double> rotate)
+    internal TouchpadRotation(nint window, Func<Point, bool> isOverCanvas, Action<double> rotate, Func<nint, bool> isNativeCanvas)
     {
         _window = window;
         _isOverCanvas = isOverCanvas;
+        _isNativeCanvas = isNativeCanvas;
         _rotate = rotate;
         _input = HidTouchpad.TryAttach(window, OnContacts);
     }
@@ -29,7 +31,8 @@ internal sealed class TouchpadRotation : IDisposable
     {
         if (GetForegroundWindow() != _window || !GetCursorPos(out var point)) return false;
         // A floating inspector or a window covering the canvas owns its own gestures.
-        if (GetAncestor(WindowFromPoint(point), 2 /* GA_ROOT */) != _window ||
+        nint target = GetAncestor(WindowFromPoint(point), 2 /* GA_ROOT */);
+        if ((target != _window && !_isNativeCanvas(target)) ||
             !ScreenToClient(_window, ref point)) return false;
         return _isOverCanvas(new Point(point.X, point.Y));
     }

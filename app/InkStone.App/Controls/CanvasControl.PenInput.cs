@@ -92,6 +92,7 @@ public sealed partial class CanvasControl
         if (e.PropertyName is nameof(StudioViewModel.IsGalleryVisible) or nameof(StudioViewModel.ActiveProjectId))
         {
             InvalidatePenEvents();
+            _nativePen?.UpdateBounds();
             ClearPointerHover();
             if (_gesture != GestureState.Idle) CancelActiveGesture();
         }
@@ -129,6 +130,11 @@ public sealed partial class CanvasControl
     {
         if (input != _penInput || epoch != _penEpoch || !_isWindowActive ||
             _viewModel is not { IsGalleryVisible: false } || !IsLoaded) return;
+        DispatchPen(kind, e);
+    }
+
+    private void DispatchPen(PenEvent kind, CanvasPointerEvent e)
+    {
         uint id = e.Current.PointerId;
         switch (kind)
         {

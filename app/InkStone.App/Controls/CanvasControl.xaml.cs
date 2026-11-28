@@ -170,6 +170,7 @@ public sealed partial class CanvasControl : UserControl
     {
         if (_isWindowActive && !active) InvalidatePenEvents();
         _isWindowActive = active;
+        _nativePen?.UpdateBounds();
         if (!active)
         {
             _touchpadRotation?.Reset();
@@ -232,6 +233,7 @@ public sealed partial class CanvasControl : UserControl
     private void OnDeviceLost()
     {
         StopIndependentPenInput();
+        _nativePen?.Hide();
         _isPanelAttached = false;
         StopFrameCallbacks();
         CancelActiveGesture();
@@ -273,7 +275,7 @@ public sealed partial class CanvasControl : UserControl
         nint window = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
         var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(SurfacePanel);
         _compositionTouchpad ??= new CompositionTouchpad(visual, ApplyTouchpadNavigation);
-        _touchpadRotation ??= new TouchpadRotation(window, IsOverCanvas, RotateBy);
+        _touchpadRotation ??= new TouchpadRotation(window, IsOverCanvas, RotateBy, target => _nativePen?.OwnsWindow(target) == true);
     }
 
     private void ApplyTouchpadNavigation(Point before, Point after, double scale, double rotation)
@@ -298,6 +300,7 @@ public sealed partial class CanvasControl : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         StopIndependentPenInput();
+        _nativePen?.Hide();
         ClearPointerHover();
         CancelActiveGesture();
         _touchpadRotation?.Dispose();
@@ -337,6 +340,7 @@ public sealed partial class CanvasControl : UserControl
             if (st == InkStatus.Ok)
             {
                 _isPanelAttached = true;
+                _nativePen?.UpdateBounds();
                 QueueViewportUpdate();
             }
         }
@@ -375,7 +379,7 @@ public sealed partial class CanvasControl : UserControl
             var session = viewModel.Session;
             if (session.IsPresentDirty() && session.RenderIfDirty(out bool presented) == InkStatus.Ok)
             {
-                if (presented && !_penStartRequested) StartIndependentPenInput();
+                if (presented && _nativePen == null && !_penStartRequested) StartIndependentPenInput();
                 if (session.IsPresentDirty()) return; // DXGI is busy; retry on the next composition tick.
             }
             if (_viewportUpdatePending) return;
@@ -678,8 +682,13 @@ public sealed partial class CanvasControl : UserControl
         return InkMaskOp.Replace;
     }
 
-    private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerEntered(new CanvasPointerEvent(SurfacePanel, e));
+    private bool UseRoutedPointer(PointerRoutedEventArgs e) =>
+        _nativePen == null || e.Pointer.PointerDeviceType != PointerDeviceType.Pen;
+
+    private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerEntered(new CanvasPointerEvent(SurfacePanel, e));
+    }
 
     private void HandlePointerEntered(CanvasPointerEvent e)
     {
@@ -689,8 +698,10 @@ public sealed partial class CanvasControl : UserControl
         RefreshCursorOverlay();
     }
 
-    private void OnSurfacePointerPressed(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerPressed(new CanvasPointerEvent(SurfacePanel, e));
+    private void OnSurfacePointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerPressed(new CanvasPointerEvent(SurfacePanel, e));
+    }
 
     private void HandlePointerPressed(CanvasPointerEvent e)
     {
@@ -925,8 +936,10 @@ public sealed partial class CanvasControl : UserControl
             SetZoom(_zoom * Math.Pow(2.0, deltaY / 120.0), _pressView);
     }
 
-    private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerMoved(new CanvasPointerEvent(SurfacePanel, e));
+    private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerMoved(new CanvasPointerEvent(SurfacePanel, e));
+    }
 
     private void HandlePointerMoved(CanvasPointerEvent e)
     {
@@ -1017,8 +1030,10 @@ public sealed partial class CanvasControl : UserControl
         e.MarkHandled();
     }
 
-    private void OnSurfacePointerReleased(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerReleased(new CanvasPointerEvent(SurfacePanel, e));
+    private void OnSurfacePointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerReleased(new CanvasPointerEvent(SurfacePanel, e));
+    }
 
     private void HandlePointerReleased(CanvasPointerEvent e)
     {
@@ -1126,18 +1141,22 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnSurfacePointerCanceled(object sender, PointerRoutedEventArgs e)
     {
+        if (!UseRoutedPointer(e)) return;
         if (_hoverPoint?.PointerId == e.Pointer.PointerId) ClearPointerHover();
         if (_activePointerId == e.Pointer.PointerId) CancelActiveGesture();
     }
     private void OnSurfacePointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        if (!UseRoutedPointer(e)) return;
         if (_activePointerId != e.Pointer.PointerId) return;
         if (_hoverPoint?.PointerId == e.Pointer.PointerId) ClearPointerHover();
         CancelActiveGesture();
     }
 
-    private void OnSurfacePointerExited(object sender, PointerRoutedEventArgs e) =>
-        HandlePointerExited(CanvasPoint.Read(e.GetCurrentPoint(SurfacePanel)));
+    private void OnSurfacePointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (UseRoutedPointer(e)) HandlePointerExited(CanvasPoint.Read(e.GetCurrentPoint(SurfacePanel)));
+    }
 
     private void OnSurfacePointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
@@ -1145,19 +1164,24 @@ public sealed partial class CanvasControl : UserControl
         UpdatePointerHover(CanvasPoint.Read(pt));
         if (_gesture == GestureState.Idle) UpdateHoverTipDirection();
         RefreshCursorOverlay();
-        int delta = pt.Properties.MouseWheelDelta;
-        if (delta == 0) return;
+        if (ApplyWheel(pt.Position, pt.Properties.MouseWheelDelta, pt.Properties.IsHorizontalMouseWheel))
+            e.Handled = true;
+    }
+
+    private bool ApplyWheel(Point position, int delta, bool horizontal)
+    {
+        if (delta == 0) return false;
 
         bool ctrl = IsKeyDown(VirtualKey.Control);
         bool alt = IsKeyDown(VirtualKey.Menu);
         bool shift = IsKeyDown(VirtualKey.Shift);
 
-        if (ctrl || alt || !pt.Properties.IsHorizontalMouseWheel)
+        if (ctrl || alt || !horizontal)
         {
             if (ctrl || alt)
             {
                 double factor = Math.Exp(Math.Clamp(delta / 120.0 * 0.16, -0.7, 0.7));
-                SetZoom(_zoom * factor, pt.Position);
+                SetZoom(_zoom * factor, position);
             }
             else if (shift)
             {
@@ -1169,10 +1193,11 @@ public sealed partial class CanvasControl : UserControl
             {
                 // Standard wheel zooms smoothly in painting mode (Photoshop/Clip Studio/InkStone desktop feel)
                 double factor = Math.Exp(Math.Clamp(delta / 120.0 * 0.14, -0.7, 0.7));
-                SetZoom(_zoom * factor, pt.Position);
+                SetZoom(_zoom * factor, position);
             }
-            e.Handled = true;
+            return true;
         }
+        return false;
     }
 
     private void OnManipulationDelta(object sender, ManipulationDeltaRoutedEventArgs e)

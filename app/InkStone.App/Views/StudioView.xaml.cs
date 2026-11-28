@@ -47,6 +47,7 @@ public sealed partial class StudioView : UserControl
     private Window? _ownerWindow;
 
     public CanvasControl CanvasControl => Canvas;
+    internal Task SetPenCompatibilityAsync(bool enabled, Window owner) => Canvas.SetPenCompatibilityAsync(enabled, owner, BottomToolBar);
     public event Action? ReferenceImageRequested;
 
     public StudioView()
