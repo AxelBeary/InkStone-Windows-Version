@@ -59,10 +59,10 @@ internal sealed class NativeUiPenActions(FrameworkElement root, NativeUiPenBindi
                 (bindings.Taps.TryGetValue(framework, out _) || bindings.Drags.TryGetValue(framework, out _))) return framework;
             if (node is ColorWheelControl or Slider or SelectorBarItem or MenuBarItem or MenuFlyoutItemBase or ToggleSwitch or ComboBox or ComboBoxItem)
                 return (FrameworkElement)node;
-            // Slider/scroll bar templates contain buttons. The owning controls
-            // take precedence over these internal template parts.
+            // Menus, sliders and scroll bars can hit an internal button first.
+            // The owning control exposes the action for that part of its template.
             if (node is ButtonBase button && FindAncestor<Control>(VisualTreeHelper.GetParent(button),
-                    control => control is Slider or ScrollBar or ComboBox) == null) return button;
+                    control => control is MenuBarItem or Slider or ScrollBar or ComboBox) == null) return button;
             if (node is ScrollViewer scroll && scroll.ScrollableHeight > 0) return scroll;
         }
         return null;

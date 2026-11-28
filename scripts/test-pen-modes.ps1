@@ -5,7 +5,7 @@
 .EXAMPLE
     ./scripts/test-pen-modes.ps1 -ExePath ./dist/extracted/app/InkStone.App.exe
 #>
-param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly)
+param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly, [switch]$MenuOnly)
 
 $ErrorActionPreference = 'Stop'
 if (![Environment]::Is64BitProcess) { throw 'Run in x64 PowerShell.' }
@@ -88,6 +88,21 @@ function Tap-Control($control, $owner = $window) {
     [PenModeTestInput]::Stroke($owner, $x, $y, 0, 0)
 }
 
+function Assert-TopMenuOpens($surface, [string]$title, [string]$entry) {
+    $menu = Find-Control $name $title ([System.Windows.Automation.ControlType]::MenuItem)
+    Assert-UiHit $surface $menu 1
+    Tap-Control $menu
+    $expanded = $menu.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    [void](Wait-For "the $title menu to open on a pen tap" {
+        $expanded.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded
+    })
+    [void](Find-Control $name $entry ([System.Windows.Automation.ControlType]::MenuItem))
+    $expanded.Collapse()
+    [void](Wait-For "the $title menu to close" {
+        $expanded.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed
+    })
+}
+
 function Test-MouseAndShortcut($control, [bool]$priorUndo, [string]$mode) {
     $x, $y = Get-Center $control
     [PenModeTestInput]::MouseClick($window, $x, $y)
@@ -116,7 +131,7 @@ try {
     if ([PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero) { throw 'Native window exists in default mode' }
     if ([PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero) { throw 'Native UI window exists in default mode' }
     Assert-History $false $false
-    if (!$HitTestOnly) { Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode' }
+    if (!$HitTestOnly -and !$MenuOnly) { Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode' }
 
     Switch-Mode $true
     $surface = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface')
@@ -135,6 +150,15 @@ try {
         return
     }
 
+    Assert-TopMenuOpens $surface '文件' '新建画布…'
+    Assert-TopMenuOpens $surface '编辑' '撤销'
+    Assert-TopMenuOpens $surface '帮助' '关闭兼容模式'
+    if ($MenuOnly) {
+        Switch-Mode $false
+        Write-Output 'PASS: pen taps open File, Edit and Help in compatibility mode.'
+        return
+    }
+
     Test-MouseAndShortcut $addLayer $false 'newly enabled compatibility mode'
     $x, $y = Get-Center $wheel
     $oldColor = $wheel.Current.ItemStatus
@@ -148,7 +172,14 @@ try {
     [void](Wait-For 'native slider reaches its final value' { $range.Current.Value -ge 260 -and $range.Current.Value -le 280 })
     Tap-Control $addLayer
     Assert-History $true $false
-    Invoke-Control $undo
+    Assert-UiHit $surface $undo 1
+    Tap-Control $undo
+    Assert-History $false $true 'pen tap on toolbar Undo'
+    Assert-UiHit $surface $redo 1
+    Tap-Control $redo
+    Assert-History $true $false 'pen tap on toolbar Redo'
+    Tap-Control $undo
+    Assert-History $false $true 'second pen tap on toolbar Undo'
 
     Tap-Control (Find-Control $id 'LayersMoreActionsButton')
     $addFromMenu = Find-Control $name '新建图层' ([System.Windows.Automation.ControlType]::MenuItem)
@@ -196,7 +227,7 @@ try {
     [PenModeTestInput]::Stroke($window, [int]($area.X + $area.Width * .55), [int]($area.Y + $area.Height * .50))
     Assert-History $true $false
     Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $true 'restored default mode'
-    Write-Output 'PASS: native color and inspector actions, mouse and keyboard in both modes, cross-mode pen and undo/redo.'
+    Write-Output 'PASS: pen in the top toolbar, color and inspector actions, mouse and keyboard in both modes, cross-mode pen and undo/redo.'
 }
 finally {
     if ($process -and !$process.HasExited) {
