@@ -68,6 +68,18 @@ public static unsafe partial class InkStoneNative
     public static partial InkStatus inkstone_engine_get_gpu_info(nint engine, out nint outJson);
 
     [LibraryImport(DllName)]
+    internal static partial InkStatus inkstone_engine_check_device(nint engine);
+
+    [LibraryImport(DllName)]
+    internal static partial InkStatus inkstone_doc_capture_recovery(nint engine, ulong knownRevision, out nint snapshot, out ulong revision);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial InkStatus inkstone_doc_write_recovery(nint snapshot, string path);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial InkStatus inkstone_doc_restore_recovery(nint engine, string path);
+
+    [LibraryImport(DllName)]
     public static partial InkStatus inkstone_engine_trim_memory(nint engine, byte underPressure);
 
     [LibraryImport(DllName)]

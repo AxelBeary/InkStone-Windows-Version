@@ -314,6 +314,12 @@ impl<G: GpuBackend> Engine<G> {
         self.saved_revision != self.doc.revision || self.stroke.is_some()
     }
 
+    /// An autosave must never commit an interaction or capture its temporary pixels.
+    pub fn can_checkpoint(&self) -> bool {
+        self.is_edited() && self.stroke.is_none() && self.floating.is_none()
+            && self.willow.is_none() && self.opacity_drag_before.is_none() && self.blend_preview.is_none()
+    }
+
     pub fn mark_saved(&mut self) {
         self.saved_revision = self.doc.revision;
     }

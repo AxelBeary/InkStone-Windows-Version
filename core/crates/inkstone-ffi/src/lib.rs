@@ -4,6 +4,7 @@
 
 pub mod ffi_types;
 pub mod library_ffi;
+pub mod recovery;
 
 use std::ffi::{c_void, CString};
 use std::os::raw::c_char;

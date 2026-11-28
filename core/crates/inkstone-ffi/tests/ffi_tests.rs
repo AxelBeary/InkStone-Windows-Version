@@ -49,6 +49,48 @@ fn ffi_abi_version_and_null_pointer_error_safety() {
 }
 
 #[test]
+fn recovery_snapshot_preserves_unsaved_content_and_original() {
+    use inkstone_core::recovery::*;
+    let dir = std::env::temp_dir().join(format!("inkstone-recovery-{}", uuid::Uuid::new_v4()));
+    let original = dir.join("original.inkstone");
+    let copy = dir.join("recovery.inkstone");
+    let baseline = CString::new(original.to_str().unwrap()).unwrap();
+    let checkpoint = CString::new(copy.to_str().unwrap()).unwrap();
+    unsafe {
+        let eng = inkstone_engine_create(64, 96, 144, 1, INK_TRUE);
+        assert!(!eng.is_null());
+        assert_eq!(inkstone_engine_check_device(eng), INK_OK);
+        assert_eq!(inkstone_doc_save(eng, baseline.as_ptr()), INK_OK);
+        let original_bytes = std::fs::read(&original).unwrap();
+        let mut snap = ptr::null_mut();
+        let mut rev = 0;
+        assert_eq!(inkstone_doc_capture_recovery(eng, 0, &mut snap, &mut rev), INK_OK);
+        assert!(snap.is_null());
+        let mut layer = InkUuid::ZERO;
+        assert_eq!(inkstone_layer_add(eng, 0, &mut layer), INK_OK);
+        assert_eq!(inkstone_doc_capture_recovery(eng, 0, &mut snap, &mut rev), INK_OK);
+        assert!(!snap.is_null());
+        let mut skipped = ptr::null_mut();
+        assert_eq!(inkstone_doc_capture_recovery(eng, rev, &mut skipped, &mut rev), INK_OK);
+        assert!(skipped.is_null());
+        inkstone_engine_destroy(eng);
+        assert_eq!(inkstone_doc_write_recovery(snap, checkpoint.as_ptr()), INK_OK);
+
+        let replacement = inkstone_engine_create(1, 1, 144, 0, INK_FALSE);
+        assert!(!replacement.is_null());
+        assert_eq!(inkstone_doc_restore_recovery(replacement, checkpoint.as_ptr()), INK_OK);
+        let mut info = InkDocumentInfo::default();
+        assert_eq!(inkstone_doc_get_info(replacement, &mut info), INK_OK);
+        assert_eq!((info.width, info.height, info.color_space), (64, 96, 1));
+        assert_eq!(info.active_layer_id, layer);
+        assert_eq!(info.is_dirty, INK_TRUE);
+        assert_eq!(original_bytes, std::fs::read(&original).unwrap());
+        inkstone_engine_destroy(replacement);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn ffi_color_math_and_static_json_endpoints() {
     let rgb = InkColorC {
         r: 0.9,
@@ -285,6 +327,11 @@ fn ffi_save_new_library_project_keeps_current_document_and_undo() {
         std::fs::remove_dir(&projects).unwrap();
         std::fs::write(&projects, b"block library writes").unwrap();
         let mut project_id = layer_id;
+        assert_eq!(inkstone_library_create_project(lib, eng, title.as_ptr(), 512, 384, 72, 0, INK_FALSE,
+            InkUuid::ZERO, &mut project_id), INK_ERR_IO);
+        assert_eq!(inkstone_doc_get_info(eng, &mut info), INK_OK);
+        assert_eq!((info.width, info.height, info.active_layer_id), (64, 96, layer_id));
+        assert_eq!(info.is_dirty, INK_TRUE);
         assert_eq!(
             inkstone_library_save_new_project(lib, eng, title.as_ptr(), &mut project_id),
             INK_ERR_IO

@@ -38,6 +38,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     {
         Session = new InkStoneSession();
         var uiQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        StartRecoveryTimer(uiQueue);
         Session.NotificationReceived += msg =>
         {
             if (uiQueue == null || uiQueue.HasThreadAccess) RaiseNotification(msg);
@@ -58,6 +59,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _recoveryTimer?.Stop();
         SaveWorkspaceState();
         Session.Dispose();
     }
@@ -1161,6 +1163,8 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
 
     public bool SaveDocumentSilent()
     {
+        // Keep navigation/close from rebinding the pending recovery to another document.
+        if (Session.IsRecovering) return false;
         // Read the engine state here; a queued UI update may still describe the previous stroke.
         bool dirty = Session.TryGetDocumentInfo(out var info)
             ? info.IsDirty != 0 || info.HasFloatingTransform != 0
@@ -1209,10 +1213,11 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         }
         else
         {
+            if (Session.NewDocument((uint)spec.Width, (uint)spec.Height, (uint)spec.Dpi, spec.ColorSpace, spec.Paper) != InkStatus.Ok)
+                return;
             ActiveProjectId = null;
             ActiveFilePath = null;
             DocumentTitle = string.IsNullOrWhiteSpace(spec.Title) ? "未命名作品" : spec.Title.Trim();
-            Session.NewDocument((uint)spec.Width, (uint)spec.Height, (uint)spec.Dpi, spec.ColorSpace, spec.Paper);
         }
         IsGalleryVisible = false;
         SelectTool(InkTool.Brush);

@@ -194,6 +194,8 @@ public sealed partial class CanvasControl : UserControl
     private void HookViewModel()
     {
         if (_viewModel == null) return;
+        _viewModel.Session.DeviceLost += OnDeviceLost;
+        _viewModel.DeviceRestored += OnDeviceRestored;
         _viewModel.CanvasRedrawRequested += OnCanvasRedrawRequested;
         _viewModel.FitToWindowRequested += FitToWindow;
         _viewModel.PixelZoomRequested += SetPixelZoom;
@@ -209,6 +211,8 @@ public sealed partial class CanvasControl : UserControl
     private void UnhookViewModel()
     {
         if (_viewModel == null) return;
+        _viewModel.Session.DeviceLost -= OnDeviceLost;
+        _viewModel.DeviceRestored -= OnDeviceRestored;
         _viewModel.CanvasRedrawRequested -= OnCanvasRedrawRequested;
         _viewModel.FitToWindowRequested -= FitToWindow;
         _viewModel.PixelZoomRequested -= SetPixelZoom;
@@ -219,6 +223,22 @@ public sealed partial class CanvasControl : UserControl
         _viewModel.ResetOrientationRequested -= OnResetOrientationRequested;
         _viewModel.NotificationRaised -= ShowToast;
         _viewModel.StateSynced -= OnViewModelStateSynced;
+    }
+
+    private void OnDeviceLost()
+    {
+        StopIndependentPenInput();
+        _isPanelAttached = false;
+        StopFrameCallbacks();
+        CancelActiveGesture();
+        ClearPointerHover();
+    }
+
+    private bool OnDeviceRestored()
+    {
+        if (!IsLoaded) return true;
+        EnsurePanelAttached();
+        return _isPanelAttached;
     }
 
     private void OnViewModelStateSynced()

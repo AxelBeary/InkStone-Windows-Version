@@ -12,7 +12,7 @@ namespace InkStone.App.Models;
 /// Safe managed wrapper owning the native InkEngine* and InkLibrary* handles from inkstone_core.dll.
 /// All calls serialize safely across UI and background tasks, translating native errors and notifications.
 /// </summary>
-public sealed unsafe class InkStoneSession : IDisposable
+public sealed unsafe partial class InkStoneSession : IDisposable
 {
     private readonly object _sync = new();
     private nint _engine;
@@ -31,6 +31,7 @@ public sealed unsafe class InkStoneSession : IDisposable
 
     public InkStoneSession(uint width = 3000, uint height = 4000, uint dpi = 300, InkColorSpace colorSpace = InkColorSpace.DisplayP3, bool withPaper = true)
     {
+        _restoreSource = eng => InkStoneNative.inkstone_doc_new(eng, width, height, dpi, colorSpace, withPaper ? (byte)1 : (byte)0);
         try
         {
             uint abi = InkStoneNative.inkstone_abi_version();
@@ -63,15 +64,14 @@ public sealed unsafe class InkStoneSession : IDisposable
             _disposed = true;
             if (_engine != 0)
             {
-                try { InkStoneNative.inkstone_present_detach_panel(_engine); } catch { }
-                InkStoneNative.inkstone_engine_destroy(_engine);
-                _engine = 0;
+                ReleaseEngine();
             }
             if (_library != 0)
             {
                 InkStoneNative.inkstone_library_destroy(_library);
                 _library = 0;
             }
+            if (!_recovering) ForgetCheckpoint();
             _galleryMutex.Dispose();
         }
     }
@@ -125,19 +125,17 @@ public sealed unsafe class InkStoneSession : IDisposable
         }
     }
 
-    /// <summary>Fast atomic dirty check called by CompositionTarget.Rendering (never blocks when clean).</summary>
+    /// <summary>Fast atomic dirty check, synchronized only with engine replacement.</summary>
     public bool IsPresentDirty()
     {
-        nint eng = _engine;
-        return eng != 0 && InkStoneNative.inkstone_present_is_dirty(eng) != 0;
+        lock (_engineLifetime) return _engine != 0 && InkStoneNative.inkstone_present_is_dirty(_engine) != 0;
     }
 
     public void MarkPresentDirty()
     {
-        nint eng = _engine;
-        if (eng != 0)
+        lock (_engineLifetime)
         {
-            InkStoneNative.inkstone_present_mark_dirty(eng);
+            if (_engine != 0) InkStoneNative.inkstone_present_mark_dirty(_engine);
         }
     }
 
@@ -179,7 +177,9 @@ public sealed unsafe class InkStoneSession : IDisposable
         lock (_sync)
         {
             if (_engine == 0) return InkStatus.ErrInvalidState;
-            InkStatus st = InkStoneNative.inkstone_doc_new(_engine, width, height, dpi, colorSpace, withPaper ? (byte)1 : (byte)0);
+            byte paper = withPaper ? (byte)1 : (byte)0;
+            InkStatus st = InkStoneNative.inkstone_doc_new(_engine, width, height, dpi, colorSpace, paper);
+            if (st == InkStatus.Ok) SetRecoverySource(eng => InkStoneNative.inkstone_doc_new(eng, width, height, dpi, colorSpace, paper));
             DrainNotificationsLocked();
             return st;
         }
@@ -191,6 +191,7 @@ public sealed unsafe class InkStoneSession : IDisposable
         {
             if (_engine == 0) return InkStatus.ErrInvalidState;
             InkStatus st = InkStoneNative.inkstone_doc_open(_engine, path);
+            if (st == InkStatus.Ok) SetRecoverySource(eng => InkStoneNative.inkstone_doc_open(eng, path));
             DrainNotificationsLocked();
             return st;
         }
@@ -202,6 +203,7 @@ public sealed unsafe class InkStoneSession : IDisposable
         {
             if (_engine == 0) return InkStatus.ErrInvalidState;
             InkStatus st = InkStoneNative.inkstone_doc_import_file(_engine, path);
+            if (st == InkStatus.Ok) SetRecoverySource(eng => InkStoneNative.inkstone_doc_import_file(eng, path));
             DrainNotificationsLocked();
             return st;
         }
@@ -223,6 +225,7 @@ public sealed unsafe class InkStoneSession : IDisposable
         {
             if (_engine == 0) return InkStatus.ErrInvalidState;
             InkStatus st = InkStoneNative.inkstone_doc_save(_engine, path);
+            if (st == InkStatus.Ok) SetRecoverySource(eng => InkStoneNative.inkstone_doc_open(eng, path));
             DrainNotificationsLocked();
             return st;
         }
@@ -875,6 +878,7 @@ public sealed unsafe class InkStoneSession : IDisposable
                 _library, _engine, spec.Title, (uint)spec.Width, (uint)spec.Height, (uint)spec.Dpi,
                 spec.ColorSpace, spec.Paper ? (byte)1 : (byte)0, InkUuid.FromGuid(stackId), out InkUuid id);
             DrainNotificationsLocked();
+            if (st == InkStatus.Ok) SetLibraryRecoverySource(id.ToGuid());
             return st == InkStatus.Ok ? id.ToGuid() : Guid.Empty;
         }, Guid.Empty);
     }
@@ -887,6 +891,7 @@ public sealed unsafe class InkStoneSession : IDisposable
             InkStatus st = InkStoneNative.inkstone_library_import_project(
                 _library, _engine, filePath, InkUuid.FromGuid(stackId), out InkUuid id);
             DrainNotificationsLocked();
+            if (st == InkStatus.Ok) SetLibraryRecoverySource(id.ToGuid());
             return st == InkStatus.Ok ? id.ToGuid() : Guid.Empty;
         }, Guid.Empty);
     }
@@ -897,6 +902,7 @@ public sealed unsafe class InkStoneSession : IDisposable
         {
             if (_library == 0 || _engine == 0) return InkStatus.ErrInvalidState;
             InkStatus st = InkStoneNative.inkstone_library_open_project(_library, _engine, InkUuid.FromGuid(projectId));
+            if (st == InkStatus.Ok) SetLibraryRecoverySource(projectId);
             DrainNotificationsLocked();
             return st;
         }, InkStatus.ErrInvalidState);
@@ -908,6 +914,7 @@ public sealed unsafe class InkStoneSession : IDisposable
         {
             if (_library == 0 || _engine == 0) return InkStatus.ErrInvalidState;
             InkStatus st = InkStoneNative.inkstone_library_save_project(_library, _engine, InkUuid.FromGuid(projectId));
+            if (st == InkStatus.Ok) SetLibraryRecoverySource(projectId);
             DrainNotificationsLocked();
             return st;
         }, InkStatus.ErrInvalidState);
@@ -921,6 +928,7 @@ public sealed unsafe class InkStoneSession : IDisposable
             InkStatus status = InkStoneNative.inkstone_library_save_new_project(
                 _library, _engine, title, out InkUuid id);
             DrainNotificationsLocked();
+            if (status == InkStatus.Ok) SetLibraryRecoverySource(id.ToGuid());
             return status == InkStatus.Ok ? id.ToGuid() : Guid.Empty;
         }, Guid.Empty);
     }

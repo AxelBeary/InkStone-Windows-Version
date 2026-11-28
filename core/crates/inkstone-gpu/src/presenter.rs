@@ -274,7 +274,7 @@ impl SwapChainPresenter {
             return Ok(false);
         }
         let index = unsafe { self.swap_chain3.GetCurrentBackBufferIndex() } as usize;
-        Ok(self.gpu.is_fence_complete(self.frame_fence_values[index]))
+        self.gpu.is_fence_complete(self.frame_fence_values[index])
     }
 
     /// Presents one frame on VBlank (`Present1(1, 0, ...)`) after waiting on the waitable latency object.

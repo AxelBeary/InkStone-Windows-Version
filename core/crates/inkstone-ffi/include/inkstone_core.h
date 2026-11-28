@@ -434,6 +434,16 @@ INKSTONE_API void inkstone_engine_destroy(InkEngine* engine);
 /** Returns JSON with D3D12 adapter name, VRAM bytes, typed UAV load support, etc. */
 INKSTONE_API InkStatus inkstone_engine_get_gpu_info(const InkEngine* engine, char** out_json);
 
+/* Device health includes the DRED diagnosis in inkstone_last_error on removal. */
+INKSTONE_API InkStatus inkstone_engine_check_device(const InkEngine* engine);
+/* Capture only a new committed revision. A NULL snapshot on success means no change.
+ * The snapshot is independent of the engine. write_recovery consumes it on every return. */
+typedef struct InkRecoverySnapshot InkRecoverySnapshot;
+INKSTONE_API InkStatus inkstone_doc_capture_recovery(const InkEngine* engine, uint64_t known_revision,
+    InkRecoverySnapshot** out_snapshot, uint64_t* out_revision);
+INKSTONE_API InkStatus inkstone_doc_write_recovery(InkRecoverySnapshot* snapshot, const char* utf8_path);
+INKSTONE_API InkStatus inkstone_doc_restore_recovery(InkEngine* engine, const char* utf8_path);
+
 /** Trims render caches / spills cold undo entries under memory pressure. */
 INKSTONE_API InkStatus inkstone_engine_trim_memory(InkEngine* engine, InkBool under_pressure);
 
