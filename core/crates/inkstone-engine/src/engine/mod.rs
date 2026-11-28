@@ -430,7 +430,10 @@ impl<G: GpuBackend> Engine<G> {
         self.trim_undo_memory(under_pressure)
     }
 
-    pub fn attach_swap_chain_panel(
+    /// # Safety
+    /// A non-null pointer must be a live SwapChainPanel IUnknown for the duration
+    /// of the call. Attach on the panel's owning UI thread.
+    pub unsafe fn attach_swap_chain_panel(
         &mut self,
         panel_unknown: *mut std::ffi::c_void,
         width_px: u32,
@@ -438,8 +441,8 @@ impl<G: GpuBackend> Engine<G> {
         dpi_scale_x: f32,
         dpi_scale_y: f32,
     ) -> InkResult<()> {
-        self.gpu
-            .attach_swap_chain_panel(panel_unknown, width_px, height_px, dpi_scale_x, dpi_scale_y)?;
+        // SAFETY: the UI caller supplies the live COM reference required by this method.
+        unsafe { self.gpu.attach_swap_chain_panel(panel_unknown, width_px, height_px, dpi_scale_x, dpi_scale_y)? };
         self.viewport.dpi_scale_x = dpi_scale_x.max(0.5);
         self.viewport.dpi_scale_y = dpi_scale_y.max(0.5);
         self.mark_canvas_dirty();

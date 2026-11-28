@@ -689,7 +689,7 @@ impl GpuBackend for D3D12GpuBackend {
         Ok(self.ctx.render_layer_thumbnail(size, base_arg, &quads)?)
     }
 
-    fn attach_swap_chain_panel(
+    unsafe fn attach_swap_chain_panel(
         &self,
         panel_unknown: *mut c_void,
         width_px: u32,

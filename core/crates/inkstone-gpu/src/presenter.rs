@@ -79,6 +79,9 @@ pub struct SwapChainPresenter {
 
 impl SwapChainPresenter {
     /// Attaches a WinUI 3 `SwapChainPanel` (`IUnknown*`) using G-Sync-safe composition flags.
+    /// # Safety
+    /// A non-null pointer must be a live SwapChainPanel IUnknown for the duration
+    /// of the call. Attach on the panel's owning UI thread.
     pub unsafe fn attach_panel(
         gpu: Arc<GpuContext>,
         swap_chain_panel_unknown: *mut c_void,
