@@ -90,7 +90,7 @@
         <NavigationView.PaneFooter>
             <TextBlock
                 Padding="16,8,16,12"
-                Text="拖入 .inkstone、.psd、PNG、JPEG、TIFF、WebP 文件即可导入。"
+                Text="拖入 .inkstone、.psd、PNG、JPEG、TIFF、WebP 或 BMP 文件即可导入。"
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Foreground="{ThemeResource InspectorSecondaryTextBrush}"
                 Visibility="{x:Bind GalleryNavView.IsPaneOpen, Mode=OneWay}"
