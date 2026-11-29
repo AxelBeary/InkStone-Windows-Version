@@ -118,6 +118,10 @@ public sealed partial class BottomBar : UserControl
 
         switch (vm.ActiveTool)
         {
+            case InkTool.Liquify:
+                AddLiquifyOptions(vm, compact);
+                break;
+
             case InkTool.Brush:
             {
                 var presetBtn = new Button
@@ -314,6 +318,79 @@ public sealed partial class BottomBar : UserControl
             Height = 18,
             VerticalAlignment = VerticalAlignment.Center,
             Fill = ThemeResourceHelper.GetBrush(this, "DividerStrokeColorDefaultBrush"),
+        });
+    }
+
+    private void AddLiquifyOptions(StudioViewModel vm, bool compact)
+    {
+        string[] titles = ["推移", "膨胀", "收缩", "顺时针旋转", "逆时针旋转"];
+        var flyout = new MenuFlyout();
+        var modes = new RadioMenuFlyoutItem[titles.Length];
+        for (int i = 0; i < titles.Length; i++)
+        {
+            var value = (InkLiquifyMode)i;
+            var item = new RadioMenuFlyoutItem { Text = titles[i], GroupName = "LiquifyModes" };
+            item.Click += (_, _) => vm.SetLiquifyMode(value);
+            modes[i] = item;
+            flyout.Items.Add(item);
+        }
+        var mode = new DropDownButton
+        {
+            Flyout = flyout,
+            MinWidth = 110,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetName(mode, "液化模式");
+        AutomationProperties.SetAutomationId(mode, "LiquifyMode");
+        OptionsPanel.Children.Add(mode);
+
+        const double min = StudioViewModel.MinLiquifyDiameter;
+        const double max = StudioViewModel.MaxLiquifyDiameter;
+        var slider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 1,
+            StepFrequency = 0.002,
+            Width = compact ? 80 : 112,
+            IsThumbToolTipEnabled = false,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetName(slider, "液化直径");
+        AutomationProperties.SetAutomationId(slider, "LiquifyDiameterSlider");
+        slider.ValueChanged += (_, args) =>
+        {
+            if (!_updatingValues) vm.SetLiquifyDiameter(min * Math.Pow(max / min, args.NewValue));
+        };
+        OptionsPanel.Children.Add(slider);
+
+        var diameter = new NumberBox
+        {
+            Minimum = min,
+            Maximum = max,
+            Width = 76,
+            SmallChange = 1,
+            LargeChange = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetName(diameter, "液化直径（像素）");
+        AutomationProperties.SetAutomationId(diameter, "LiquifyDiameter");
+        diameter.ValueChanged += (_, args) =>
+        {
+            if (_updatingValues) return;
+            vm.SetLiquifyDiameter(args.NewValue);
+            diameter.Value = vm.LiquifyDiameter;
+        };
+        OptionsPanel.Children.Add(diameter);
+        OptionsPanel.Children.Add(new TextBlock { Text = "px", VerticalAlignment = VerticalAlignment.Center });
+
+        _valueSyncActions.Add(() =>
+        {
+            int selected = (int)vm.LiquifyMode;
+            mode.Content = titles[selected];
+            AutomationProperties.SetItemStatus(mode, titles[selected]);
+            modes[selected].IsChecked = true;
+            slider.Value = Math.Log(vm.LiquifyDiameter / min) / Math.Log(max / min);
+            diameter.Value = vm.LiquifyDiameter;
         });
     }
 

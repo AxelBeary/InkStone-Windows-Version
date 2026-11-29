@@ -27,6 +27,10 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     };
 
     private float _smudgeSize = 94f;
+    public const int MinLiquifyDiameter = 8;
+    public const int MaxLiquifyDiameter = 1024;
+    public InkLiquifyMode LiquifyMode { get; private set; }
+    public int LiquifyDiameter { get; private set; } = 180;
     private (RgbColor Foreground, RgbColor Background)? _savedPaintingColors;
     private (RgbColor Foreground, RgbColor Background) _maskColors = (RgbColor.FromHex(0x000000), RgbColor.FromHex(0xFFFFFF));
     private readonly HashSet<Guid> _foldedLayerIds = [];
@@ -639,6 +643,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
 
     public void SetActiveToolOpacity(float opacity)
     {
+        if (ActiveTool == InkTool.Liquify) return;
         float clamped = Math.Clamp(opacity, 0.01f, 1f);
         switch (ActiveTool)
         {
@@ -665,8 +670,29 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     {
         if (ActiveTool == InkTool.Willow) return;
         float factor = MathF.Pow(2f, steps / 8f);
+        if (ActiveTool == InkTool.Liquify)
+        {
+            SetLiquifyDiameter(LiquifyDiameter * factor);
+            return;
+        }
         float current = ActiveTool == InkTool.Eraser ? EraserSize : BrushSize;
         SetBrushSize(current * factor);
+    }
+
+    public void SetLiquifyMode(InkLiquifyMode mode)
+    {
+        if (mode == LiquifyMode) return;
+        LiquifyMode = mode;
+        StateSynced?.Invoke();
+    }
+
+    public void SetLiquifyDiameter(double diameter)
+    {
+        if (!double.IsFinite(diameter)) return;
+        int pixels = (int)Math.Round(Math.Clamp(diameter, MinLiquifyDiameter, MaxLiquifyDiameter));
+        if (pixels == LiquifyDiameter) return;
+        LiquifyDiameter = pixels;
+        StateSynced?.Invoke();
     }
 
     public void AdjustHardnessByDelta(float delta)
@@ -1608,6 +1634,8 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         {
             var state = JsonSerializer.Deserialize<WorkspaceStateModel>(json);
             if (state == null) return;
+            LiquifyMode = Enum.IsDefined(state.LiquifyMode) ? state.LiquifyMode : InkLiquifyMode.Push;
+            LiquifyDiameter = Math.Clamp(state.LiquifyDiameter, MinLiquifyDiameter, MaxLiquifyDiameter);
             if (RgbColor.TryParseHex(state.ForegroundHex, out var fg)) ForegroundColor = fg;
             if (RgbColor.TryParseHex(state.BackgroundHex, out var bg)) BackgroundColor = bg;
             IsInspectorVisible = state.SidebarVisible;
@@ -1833,6 +1861,8 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             var state = new WorkspaceStateModel
             {
                 CurrentBrush = SelectedPresetId,
+                LiquifyMode = LiquifyMode,
+                LiquifyDiameter = LiquifyDiameter,
                 BrushSmoothing = BrushProfile.Smoothing,
                 BrushPredictionMs = BrushProfile.PredictionMs,
                 ForegroundHex = (_savedPaintingColors?.Foreground ?? ForegroundColor).Hex,

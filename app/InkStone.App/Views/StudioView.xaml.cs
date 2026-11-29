@@ -242,6 +242,7 @@ public sealed partial class StudioView : UserControl
         (InkTool.Lasso,     "PATH:Lasso", true),
         (InkTool.Wand,      "PATH:Wand", false),
         (InkTool.Move,      "\uE7C2", true),
+        (InkTool.Liquify,   "\uEB42", false), // Drop
         (InkTool.Transform, "\uE7A8", false),
         (InkTool.Hand,      "PATH:Hand", true),
         (InkTool.Zoom,      "\uE71E", false),

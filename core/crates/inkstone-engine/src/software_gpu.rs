@@ -25,6 +25,7 @@ impl SoftTex {
     fn new(width: u32, height: u32, format: GpuFormat) -> Self {
         let channels = match format {
             GpuFormat::R8Unorm | GpuFormat::R16Float => 1,
+            GpuFormat::Rg32Float => 2,
             _ => 4,
         };
         Self {
@@ -55,6 +56,7 @@ impl SoftTex {
         let d = self.data.lock();
         let stride = match self.format {
             GpuFormat::R8Unorm | GpuFormat::R16Float => 1,
+            GpuFormat::Rg32Float => 2,
             _ => 4,
         };
         let idx = ((y as usize) * (self.width as usize) + (x as usize)) * stride;
@@ -78,6 +80,44 @@ fn sel_cov(mask: &SoftTex, mapping: [i32; 4], px: i32, py: i32) -> f32 {
         return (mapping[2] as f32) / 255.0;
     }
     mask.read_r(lx as u32, ly as u32)
+}
+
+fn liquify_cubic(q: [f32; 2], read: impl Fn(i32, i32) -> [f32; 4]) -> [f32; 4] {
+    let base = q.map(|v| v.floor() as i32);
+    let weights = |t: f32| {
+        let t2 = t * t;
+        let t3 = t2 * t;
+        [-0.5 * t + t2 - 0.5 * t3, 1.0 - 2.5 * t2 + 1.5 * t3,
+         0.5 * t + 2.0 * t2 - 1.5 * t3, -0.5 * t2 + 0.5 * t3]
+    };
+    let wx = weights(q[0] - base[0] as f32);
+    let wy = weights(q[1] - base[1] as f32);
+    let mut result = [0.0; 4];
+    let mut low = [1.0_f32; 4];
+    let mut high = [0.0_f32; 4];
+    for (y, wy) in wy.into_iter().enumerate() {
+        let mut row = [0.0; 4];
+        for (x, wx) in wx.into_iter().enumerate() {
+            let color = read(base[0] + x as i32 - 1, base[1] + y as i32 - 1);
+            for i in 0..4 {
+                row[i] += wx * color[i];
+                if (1..=2).contains(&x) && (1..=2).contains(&y) {
+                    low[i] = low[i].min(color[i]);
+                    high[i] = high[i].max(color[i]);
+                }
+            }
+        }
+        for i in 0..4 {
+            result[i] += wy * row[i];
+        }
+    }
+    let alpha = result[3].clamp(low[3], high[3]);
+    [
+        result[0].clamp(low[0], high[0]).clamp(0.0, alpha),
+        result[1].clamp(low[1], high[1]).clamp(0.0, alpha),
+        result[2].clamp(low[2], high[2]).clamp(0.0, alpha),
+        alpha,
+    ]
 }
 
 fn apply_paint_cpu(old: [f32; 4], ink: [f32; 3], cov: f32, flags: u32) -> [f32; 4] {
@@ -364,6 +404,7 @@ impl GpuBackend for SoftwareGpu {
         let mut d = dst.data.lock();
         let ch = match dst.format {
             GpuFormat::R8Unorm | GpuFormat::R16Float => 1,
+            GpuFormat::Rg32Float => 2,
             _ => 4,
         };
         let sw = src.width as usize;
@@ -381,6 +422,11 @@ impl GpuBackend for SoftwareGpu {
         match dst.format {
             GpuFormat::R8Unorm | GpuFormat::R16Float => {
                 d.fill(color[0]);
+            }
+            GpuFormat::Rg32Float => {
+                for chunk in d.chunks_exact_mut(2) {
+                    chunk.copy_from_slice(&color[..2]);
+                }
             }
             _ => {
                 for chunk in d.chunks_exact_mut(4) {
@@ -887,6 +933,119 @@ impl GpuBackend for SoftwareGpu {
                 let dy = (doc_y - region.origin[3]) as u32;
                 let c = src.read_rgba(sx, sy);
                 dst.write_rgba(dx, dy, [c[0] * m, c[1] * m, c[2] * m, c[3] * m]);
+            }
+        }
+    }
+
+    fn dispatch_liquify(
+        &self,
+        _batch: &mut Self::Batch,
+        dst: &Self::Texture,
+        field: &Self::Texture,
+        previous: &Self::Texture,
+        selection: &Self::Texture,
+        source: &Self::Texture,
+        pages: &Self::Texture,
+        params: inkstone_gpu::LiquifyParams,
+    ) {
+        use inkstone_gpu::LiquifyParams;
+        let [width, height] = params.canvas.map(|v| v as i32);
+        let [dx, dy, w, h] = params.region.area;
+        let [ox, oy, sx, sy] = params.region.origin;
+        let [cx, cy, a, b] = params.dab;
+        let flags = params.flags;
+        let read = |data: &[f32], width: u32, x: i32, y: i32| -> [f32; 4] {
+            let off = ((y as u32 * width + x as u32) as usize) * 4;
+            data[off..off + 4].try_into().unwrap()
+        };
+        let atlas = source.data.lock();
+        let map = pages.data.lock();
+        let prev = previous.data.lock();
+        let mut field_data = field.data.lock();
+        let mut dst_data = dst.data.lock();
+        let original = |x: i32, y: i32| {
+            let x = x.clamp(0, width - 1);
+            let y = y.clamp(0, height - 1);
+            let page = read(&map, pages.width, x / TILE_SIDE, y / TILE_SIDE);
+            read(&atlas, source.width, page[0] as i32 + x % TILE_SIDE, page[1] as i32 + y % TILE_SIDE)
+        };
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        for y in dy..dy + h {
+            for x in dx..dx + w {
+                let px = ox + x as i32;
+                let py = oy + y as i32;
+                let center = [px as f32 + 0.5, py as f32 + 0.5];
+                let v = [center[0] - cx, center[1] - cy];
+                let u = (v[0] * v[0] + v[1] * v[1]) * params.inverse_radius_sq;
+                let mut q = center;
+                if u < 1.0 {
+                    let weight = (1.0 - u) * (1.0 - u) * (1.0 + 2.0 * u);
+                    q = match params.mode {
+                        0 => [q[0] - a * weight, q[1] - b * weight],
+                        1 | 2 => {
+                            let scale = ((if params.mode == 1 { -1.0 } else { 1.0 }) * a * weight).exp();
+                            [cx + v[0] * scale, cy + v[1] * scale]
+                        }
+                        _ => {
+                            let angle = (if params.mode == 3 { -1.5 } else { 1.5 }) * a * weight;
+                            let (s, c) = angle.sin_cos();
+                            [cx + (c * v[0] - s * v[1]), cy + (s * v[0] + c * v[1])]
+                        }
+                    };
+                }
+                let displaced = q != center;
+                if !displaced && flags & LiquifyParams::REPLACING_PREVIEW == 0 {
+                    continue;
+                }
+                q = [(q[0] - 0.5).clamp(0.0, (width - 1) as f32), (q[1] - 0.5).clamp(0.0, (height - 1) as f32)];
+                if flags & LiquifyParams::HAS_FIELD != 0 {
+                    let xy = [q[0] - sx as f32, q[1] - sy as f32];
+                    let base = xy.map(|v| v.floor());
+                    let tx = xy[0] - base[0];
+                    let ty = xy[1] - base[1];
+                    let left = (base[0] as i32).clamp(0, previous.width as i32 - 1);
+                    let top = (base[1] as i32).clamp(0, previous.height as i32 - 1);
+                    let right = (base[0] as i32 + 1).clamp(0, previous.width as i32 - 1);
+                    let bottom = (base[1] as i32 + 1).clamp(0, previous.height as i32 - 1);
+                    let read_field = |x: i32, y: i32| {
+                        let off = (y as u32 * previous.width + x as u32) as usize * 2;
+                        [prev[off], prev[off + 1]]
+                    };
+                    let tl = read_field(left, top);
+                    let tr = read_field(right, top);
+                    let bl = read_field(left, bottom);
+                    let br = read_field(right, bottom);
+                    for i in 0..2 {
+                        q[i] += lerp(lerp(tl[i], tr[i], tx), lerp(bl[i], br[i], tx), ty);
+                    }
+                }
+                if displaced && flags & LiquifyParams::CHECKPOINT != 0 {
+                    let off = (y * field.width + x) as usize * 2;
+                    field_data[off] = q[0] - px as f32;
+                    field_data[off + 1] = q[1] - py as f32;
+                }
+                if flags & LiquifyParams::WRITE_COLOR == 0 {
+                    continue;
+                }
+                let coverage = sel_cov(selection, params.mask_mapping, px, py);
+                if coverage == 0.0 {
+                    continue;
+                }
+                let base = original(px, py);
+                let mut color = liquify_cubic(q, original);
+                if flags & LiquifyParams::ALPHA_LOCK != 0 {
+                    if color[3] > 0.0 {
+                        let scale = base[3] / color[3];
+                        color = [color[0] * scale, color[1] * scale, color[2] * scale, base[3]];
+                    } else {
+                        color = base;
+                    }
+                }
+                let off = (y * dst.width + x) as usize * 4;
+                for i in 0..4 {
+                    let value = lerp(base[i], color[i], coverage).clamp(0.0, 1.0);
+                    dst_data[off + i] = (value * 255.0).round_ties_even() / 255.0;
+                }
             }
         }
     }

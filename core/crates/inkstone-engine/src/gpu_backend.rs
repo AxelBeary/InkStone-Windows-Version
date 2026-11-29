@@ -5,6 +5,7 @@ use std::ffi::c_void;
 
 use crate::error::InkResult;
 use crate::types::{CanvasColorSpace, Dab, PaintGpu, RectF, RegionGpu, TileKey, Viewport, WarpGpu};
+use inkstone_gpu::LiquifyParams;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GpuFormat {
@@ -12,6 +13,7 @@ pub enum GpuFormat {
     R16Float,
     Rgba16Float,
     R8Unorm,
+    Rg32Float,
     Rgba32Float,
 }
 
@@ -20,7 +22,7 @@ impl GpuFormat {
         match self {
             Self::Rgba8Unorm => 4,
             Self::R16Float => 2,
-            Self::Rgba16Float => 8,
+            Self::Rgba16Float | Self::Rg32Float => 8,
             Self::R8Unorm => 1,
             Self::Rgba32Float => 16,
         }
@@ -117,6 +119,13 @@ pub trait GpuBackend: Send + Sync + 'static {
         data: &[[f32; 4]],
     ) -> InkResult<()>;
 
+    fn upload_liquify_pages(
+        &self, _batch: &mut Self::Batch, texture: &Self::Texture, columns: u32, rows: u32,
+        pages: &[[f32; 4]],
+    ) -> InkResult<()> {
+        self.upload_rgba32f(texture, columns, rows, pages)
+    }
+
     fn readback_rgba8(
         &self,
         tex: &Self::Texture,
@@ -158,6 +167,23 @@ pub trait GpuBackend: Send + Sync + 'static {
     fn fill_tex(&self, batch: &mut Self::Batch, dst: &Self::Texture, color: [f32; 4]);
 
     // Compute kernels (all 21 kernels from Engine.metal)
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_liquify(
+        &self, batch: &mut Self::Batch, dst: &Self::Texture, field: &Self::Texture,
+        previous: &Self::Texture, selection: &Self::Texture, source: &Self::Texture,
+        pages: &Self::Texture, params: LiquifyParams,
+    );
+
+    fn compare_liquify_tiles(
+        &self,
+        pairs: &[(Self::Texture, Self::Texture)],
+    ) -> InkResult<Vec<bool>> {
+        self.sync()?;
+        pairs.iter().map(|(before, after)| {
+            Ok(self.readback_tile_rgba8(before)? != self.readback_tile_rgba8(after)?)
+        }).collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn dispatch_paint(
         &self,

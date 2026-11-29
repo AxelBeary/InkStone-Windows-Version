@@ -194,7 +194,8 @@ enum {
     INK_TOOL_MOVE      = 9,
     INK_TOOL_TRANSFORM = 10,
     INK_TOOL_HAND      = 11,
-    INK_TOOL_ZOOM      = 12
+    INK_TOOL_ZOOM      = 12,
+    INK_TOOL_LIQUIFY   = 13
 };
 
 typedef int32_t InkBrushFamily;
@@ -642,6 +643,24 @@ INKSTONE_API InkStatus inkstone_stroke_airbrush_hold(
 
 INKSTONE_API InkStatus inkstone_stroke_end(InkEngine* engine);
 INKSTONE_API InkStatus inkstone_stroke_cancel(InkEngine* engine);
+
+typedef uint32_t InkLiquifyMode;
+enum {
+    INK_LIQUIFY_PUSH = 0,
+    INK_LIQUIFY_EXPAND = 1,
+    INK_LIQUIFY_PINCH = 2,
+    INK_LIQUIFY_CLOCKWISE = 3,
+    INK_LIQUIFY_COUNTERCLOCKWISE = 4
+};
+
+/* Starts a single undoable contact. Diameter is in document pixels and
+ * clamped to 8–1024. Submit only real samples or explicit stationary ticks. */
+INKSTONE_API InkStatus inkstone_liquify_begin(InkEngine* engine, const InkPenSample* sample,
+    InkLiquifyMode mode, float diameter);
+INKSTONE_API InkStatus inkstone_liquify_move(InkEngine* engine, const InkPenSample* samples, size_t count);
+INKSTONE_API InkStatus inkstone_liquify_end(InkEngine* engine);
+INKSTONE_API InkStatus inkstone_liquify_cancel(InkEngine* engine);
+INKSTONE_API InkBool inkstone_liquify_active(const InkEngine* engine);
 
 /* ============================================================================
  * 7. Willow Tool (柳叶笔)

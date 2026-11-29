@@ -289,6 +289,7 @@ impl<G: GpuBackend> Engine<G> {
                 info.opacity = clamped;
             })
         } else {
+            self.end_liquify()?;
             let Some(layer) = self.doc.layers.get_mut(&id) else {
                 return Err(InkError::NotFound("图层不存在".into()));
             };

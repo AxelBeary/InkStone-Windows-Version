@@ -207,7 +207,7 @@ public sealed class OverlayRenderer
         bool flippedV)
     {
         InkBrushTipShape shape = InkBrushTipShape.Round;
-        double rx = Math.Max(2.0, radiusPx);
+        double rx = tool == InkTool.Liquify ? radiusPx : Math.Max(2.0, radiusPx);
         double ry = rx;
         Matrix matrix = Matrix.Identity;
         matrix.OffsetX = viewPos.X;

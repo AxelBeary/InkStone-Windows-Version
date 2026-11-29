@@ -32,6 +32,7 @@ fn to_gpu_format(fmt: GpuFormat) -> TextureFormat {
         GpuFormat::R16Float => TextureFormat::R16Float,
         GpuFormat::Rgba16Float => TextureFormat::Rgba16Float,
         GpuFormat::R8Unorm => TextureFormat::R8Unorm,
+        GpuFormat::Rg32Float => TextureFormat::Rg32Float,
         GpuFormat::Rgba32Float => TextureFormat::Rgba32Float,
     }
 }
@@ -597,6 +598,42 @@ impl GpuBackend for D3D12GpuBackend {
         region: &RegionGpu,
     ) {
         batch.lift(dst, src, Some(selection), mask_mapping, to_gpu_region(region));
+    }
+
+    fn dispatch_liquify(
+        &self,
+        batch: &mut Self::Batch,
+        dst: &Self::Texture,
+        field: &Self::Texture,
+        previous: &Self::Texture,
+        selection: &Self::Texture,
+        source: &Self::Texture,
+        pages: &Self::Texture,
+        params: inkstone_gpu::LiquifyParams,
+    ) {
+        batch.liquify([dst, field], [previous, selection, source, pages], params);
+    }
+
+    fn upload_liquify_pages(
+        &self, batch: &mut Self::Batch, texture: &Self::Texture, columns: u32, _rows: u32,
+        pages: &[[f32; 4]],
+    ) -> InkResult<()> {
+        batch.upload_texture(texture, bytemuck::cast_slice(pages).to_vec(), columns as usize * 16);
+        Ok(())
+    }
+
+    fn compare_liquify_tiles(&self, pairs: &[(Self::Texture, Self::Texture)]) -> InkResult<Vec<bool>> {
+        if pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let flags = self.ctx.create_texture(pairs.len() as u32, 1, TextureFormat::Rgba8Unorm, false)?;
+        let mut batch = self.ctx.begin_batch();
+        for (index, (before, after)) in pairs.iter().enumerate() {
+            batch.compare_liquify_tile(&flags, index as u32, before, after);
+        }
+        batch.submit()?;
+        let bytes = self.ctx.read_texture_bytes(&flags)?;
+        Ok(bytes.chunks_exact(4).map(|pixel| pixel[0] != 0).collect())
     }
 
     fn dispatch_warp(

@@ -425,6 +425,7 @@ public sealed partial class MainWindow : Window
             case VirtualKey.L: ViewModel.SelectTool(InkTool.Lasso); return true;
             case VirtualKey.W: ViewModel.SelectTool(InkTool.Wand); return true;
             case VirtualKey.V: ViewModel.SelectTool(InkTool.Move); return true;
+            case VirtualKey.Q: ViewModel.SelectTool(InkTool.Liquify); return true;
             case VirtualKey.H: ViewModel.SelectTool(InkTool.Hand); return true;
             case VirtualKey.Z: ViewModel.SelectTool(InkTool.Zoom); return true;
 

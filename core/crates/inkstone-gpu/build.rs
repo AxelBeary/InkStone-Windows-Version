@@ -13,6 +13,7 @@ struct ShaderJob {
 
 const SHADERS: &[ShaderJob] = &[
     ShaderJob { out_name: "fillTex", file: "paint.hlsl", entry: "fillTex", profile: "cs_6_0", defines: &["ENTRY_FILLTEX"] },
+    ShaderJob { out_name: "fillRg32f", file: "paint.hlsl", entry: "fillTex", profile: "cs_6_0", defines: &["ENTRY_FILL_RG32F"] },
     ShaderJob { out_name: "paint", file: "paint.hlsl", entry: "paint", profile: "cs_6_0", defines: &["ENTRY_PAINT"] },
     ShaderJob { out_name: "paint_pingpong", file: "paint.hlsl", entry: "paint", profile: "cs_6_0", defines: &["ENTRY_PAINT", "INKSTONE_PINGPONG"] },
     ShaderJob { out_name: "paintWillow", file: "paint.hlsl", entry: "paintWillow", profile: "cs_6_0", defines: &["ENTRY_PAINTWILLOW"] },
@@ -40,6 +41,8 @@ const SHADERS: &[ShaderJob] = &[
     ShaderJob { out_name: "boundsK", file: "transform.hlsl", entry: "boundsK", profile: "cs_6_0", defines: &["ENTRY_BOUNDS_K"] },
     ShaderJob { out_name: "lift", file: "transform.hlsl", entry: "lift", profile: "cs_6_0", defines: &["ENTRY_LIFT"] },
     ShaderJob { out_name: "warp", file: "transform.hlsl", entry: "warp", profile: "cs_6_0", defines: &["ENTRY_WARP"] },
+    ShaderJob { out_name: "liquify", file: "liquify.hlsl", entry: "liquify", profile: "cs_6_0", defines: &["ENTRY_LIQUIFY"] },
+    ShaderJob { out_name: "compareLiquifyTile", file: "liquify.hlsl", entry: "compareLiquifyTile", profile: "cs_6_0", defines: &["ENTRY_COMPARE_LIQUIFY_TILE"] },
     ShaderJob { out_name: "editSelection", file: "transform.hlsl", entry: "editSelection", profile: "cs_6_0", defines: &["ENTRY_EDIT_SELECTION"] },
     ShaderJob { out_name: "applyGradient", file: "transform.hlsl", entry: "applyGradient", profile: "cs_6_0", defines: &["ENTRY_APPLY_GRADIENT"] },
 
@@ -128,6 +131,7 @@ fn main() {
 
     for file in [
         "common.hlsli",
+        "liquify.hlsl",
         "spectral.hlsli",
         "paint.hlsl",
         "smudge.hlsl",
