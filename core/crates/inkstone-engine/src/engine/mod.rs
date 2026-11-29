@@ -6,6 +6,7 @@ mod background_undo;
 pub mod layers;
 mod prediction;
 pub mod transform;
+pub mod liquify;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +47,7 @@ pub struct StrokeState<T: Clone> {
     pub coverage: HashMap<TileKey, T>,
     pub smudge_tiles: HashMap<TileKey, T>,
     pub touched: HashSet<TileKey>,
+    liquify: Option<liquify::LiquifyStroke<T>>,
 }
 
 impl<T: Clone> StrokeState<T> {
@@ -86,6 +88,7 @@ impl<T: Clone> StrokeState<T> {
             coverage: HashMap::new(),
             smudge_tiles: HashMap::new(),
             touched: HashSet::new(),
+            liquify: None,
         }
     }
 
@@ -566,6 +569,10 @@ impl<G: GpuBackend> Engine<G> {
     }
 
     pub fn undo(&mut self) -> InkResult<()> {
+        if self.is_liquifying() {
+            self.cancel_stroke();
+            return Ok(());
+        }
         if self.willow.is_some() {
             self.cancel_willow();
             return Ok(());
@@ -595,6 +602,9 @@ impl<G: GpuBackend> Engine<G> {
     }
 
     pub fn redo(&mut self) -> InkResult<()> {
+        if self.is_liquifying() {
+            self.cancel_stroke();
+        }
         if self.floating.is_some() {
             return Ok(());
         }
@@ -714,7 +724,7 @@ impl<G: GpuBackend> Engine<G> {
         grain_seed: Option<u32>,
     ) -> InkResult<bool> {
         self.opacity_backdrop = None;
-        if self.floating.is_some() {
+        if self.floating.is_some() || self.is_liquifying() {
             return Ok(false);
         }
         let active = self.doc.active;
@@ -756,6 +766,9 @@ impl<G: GpuBackend> Engine<G> {
     }
 
     pub fn begin_stroke_with_current(&mut self, tool: Tool, grain_seed: u32) -> InkResult<bool> {
+        if tool == Tool::Liquify {
+            return Ok(false);
+        }
         let mut settings = self.settings.clone();
         settings.color = self.foreground;
         if tool == Tool::Eraser {
@@ -813,9 +826,16 @@ impl<G: GpuBackend> Engine<G> {
             }
         }
         self.sampler = None;
-        let Some(s) = self.stroke.take() else {
+        let Some(mut s) = self.stroke.take() else {
             return Ok(());
         };
+        if s.liquify.is_some() {
+            if let Err(error) = self.finish_liquify_tiles(&mut s) {
+                self.stroke = Some(s);
+                self.cancel_stroke();
+                return Err(error);
+            }
+        }
         if !s.touched.is_empty() {
             if let Some(layer) = self.doc.layers.get_mut(&s.id) {
                 layer.content_id = Uuid::new_v4();

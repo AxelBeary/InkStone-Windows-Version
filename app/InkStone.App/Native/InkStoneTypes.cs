@@ -66,6 +66,16 @@ public enum InkTool : int
     Transform = 10,
     Hand = 11,
     Zoom = 12,
+    Liquify = 13,
+}
+
+public enum InkLiquifyMode : uint
+{
+    Push = 0,
+    Expand = 1,
+    Pinch = 2,
+    Clockwise = 3,
+    Counterclockwise = 4,
 }
 
 public enum InkBrushFamily : int

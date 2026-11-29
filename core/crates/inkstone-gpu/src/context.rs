@@ -18,7 +18,7 @@ use crate::memory::{align_up, create_buffer_resource, ReadbackStaging, UploadRin
 use crate::pipelines::Pipelines;
 use crate::texture::{GpuTexture, ResourceLifecycle, TextureFormat, TILE_SIDE};
 use crate::{
-    DabGpu, GpuError, GpuInfo, GpuOptions, PaintParamsGpu, RegionGpu, RenderScene, WarpParamsGpu,
+    DabGpu, GpuError, GpuInfo, GpuOptions, LiquifyParams, PaintParamsGpu, RegionGpu, RenderScene, WarpParamsGpu,
 };
 
 const UPLOAD_RING_BYTES: usize = 32 * 1024 * 1024;
@@ -277,6 +277,17 @@ pub(crate) enum GpuCommand {
         mask_mapping: [i32; 4],
         region: RegionGpu,
     },
+    Liquify {
+        outputs: [Arc<GpuTexture>; 2],
+        inputs: [Arc<GpuTexture>; 4],
+        params: LiquifyParams,
+    },
+    CompareLiquifyTile {
+        flags: Arc<GpuTexture>,
+        index: u32,
+        before: Arc<GpuTexture>,
+        after: Arc<GpuTexture>,
+    },
     Warp {
         dst: Arc<GpuTexture>,
         src: Arc<GpuTexture>,
@@ -449,6 +460,13 @@ impl GpuCommand {
                 if let Some(s) = selection {
                     out.push(s.clone());
                 }
+            }
+            Self::Liquify { outputs, inputs, .. } => {
+                out.extend(outputs.iter().cloned());
+                out.extend(inputs.iter().cloned());
+            }
+            Self::CompareLiquifyTile { flags, before, after, .. } => {
+                out.extend([flags.clone(), before.clone(), after.clone()]);
             }
             Self::Warp {
                 dst,
@@ -809,6 +827,30 @@ impl GpuBatch {
             selection: selection.cloned(),
             mask_mapping,
             region,
+        });
+    }
+
+    pub fn liquify(
+        &mut self,
+        outputs: [&Arc<GpuTexture>; 2],
+        inputs: [&Arc<GpuTexture>; 4],
+        params: LiquifyParams,
+    ) {
+        self.commands.push(GpuCommand::Liquify {
+            outputs: outputs.map(Arc::clone),
+            inputs: inputs.map(Arc::clone),
+            params,
+        });
+    }
+
+    pub fn compare_liquify_tile(
+        &mut self, flags: &Arc<GpuTexture>, index: u32, before: &Arc<GpuTexture>, after: &Arc<GpuTexture>,
+    ) {
+        self.commands.push(GpuCommand::CompareLiquifyTile {
+            flags: flags.clone(),
+            index,
+            before: before.clone(),
+            after: after.clone(),
         });
     }
 
@@ -2363,8 +2405,9 @@ impl GpuContext {
                         GpuCommand::Smudge { .. } => std::mem::size_of::<DabGpu>(),
                         _ => 0,
                     };
-                    // At most one CBV, one structured payload and five SRV/UAV descriptors per dispatch.
-                    inner.ensure_ring_space(256 + payload, 5, &self.lifecycle)?;
+                    // Most kernels bind up to five SRV/UAV descriptors. Liquify binds six.
+                    let descriptors = if matches!(cmd, GpuCommand::Liquify { .. }) { 6 } else { 5 };
+                    inner.ensure_ring_space(256 + payload, descriptors, &self.lifecycle)?;
                 }
             }
             match cmd {
@@ -2372,7 +2415,11 @@ impl GpuContext {
                     dst.transition(&inner.command_list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
                     let cb = inner.alloc_cbv(color, &self.lifecycle)?;
                     inner.bind_srv_uav(&[], &[dst.uav_cpu()], &self.lifecycle)?;
-                    let pso = inner.pipelines.fill_tex.clone();
+                    let pso = if dst.format == TextureFormat::Rg32Float {
+                        inner.pipelines.fill_rg32f.clone()
+                    } else {
+                        inner.pipelines.fill_tex.clone()
+                    };
                     unsafe {
                         inner.command_list.SetPipelineState(&pso);
                         inner.command_list.SetComputeRootConstantBufferView(0, cb);
@@ -2896,6 +2943,44 @@ impl GpuContext {
                             region.area[3].div_ceil(8),
                             1,
                         );
+                    }
+                }
+                GpuCommand::Liquify { outputs, inputs, params } => {
+                    for tex in outputs {
+                        tex.transition(&inner.command_list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
+                    }
+                    for tex in inputs {
+                        tex.transition(&inner.command_list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false);
+                    }
+                    let cb = inner.alloc_cbv(params, &self.lifecycle)?;
+                    inner.bind_srv_uav(
+                        &inputs.each_ref().map(|tex| tex.srv_cpu()),
+                        &outputs.each_ref().map(|tex| tex.uav_cpu()),
+                        &self.lifecycle,
+                    )?;
+                    let pso = inner.pipelines.liquify.clone();
+                    unsafe {
+                        inner.command_list.SetPipelineState(&pso);
+                        inner.command_list.SetComputeRootConstantBufferView(0, cb);
+                        inner.command_list.Dispatch(
+                            params.region.area[2].div_ceil(16),
+                            params.region.area[3].div_ceil(8),
+                            1,
+                        );
+                    }
+                }
+                GpuCommand::CompareLiquifyTile { flags, index, before, after } => {
+                    flags.transition(&inner.command_list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
+                    for tex in [before, after] {
+                        tex.transition(&inner.command_list, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false);
+                    }
+                    let cb = inner.alloc_cbv(&[*index, 0, 0, 0], &self.lifecycle)?;
+                    inner.bind_srv_uav(&[before.srv_cpu(), after.srv_cpu()], &[flags.uav_cpu()], &self.lifecycle)?;
+                    let pso = inner.pipelines.compare_liquify_tile.clone();
+                    unsafe {
+                        inner.command_list.SetPipelineState(&pso);
+                        inner.command_list.SetComputeRootConstantBufferView(0, cb);
+                        inner.command_list.Dispatch(1, 1, 1);
                     }
                 }
                 GpuCommand::Warp {

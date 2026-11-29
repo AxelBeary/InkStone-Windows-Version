@@ -26,6 +26,7 @@ public sealed partial class CanvasControl : UserControl
     {
         Idle,
         Paint,
+        Liquify,
         Willow,
         Gradient,
         Pan,
@@ -120,6 +121,7 @@ public sealed partial class CanvasControl : UserControl
 
         _airbrushTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(18) }; // 55 Hz only while holding airbrush
         _airbrushTimer.Tick += OnAirbrushTick;
+        _liquifyTimer.Tick += OnLiquifyHold;
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.8) };
         _toastTimer.Tick += (_, _) =>
@@ -171,7 +173,11 @@ public sealed partial class CanvasControl : UserControl
 
     public void SetWindowActive(bool active)
     {
-        if (_isWindowActive && !active) InvalidatePenEvents();
+        if (_isWindowActive && !active)
+        {
+            InvalidatePenEvents();
+            FinishLiquify(commit: true);
+        }
         _isWindowActive = active;
         UpdatePenBounds();
         if (!active)
@@ -251,6 +257,8 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnViewModelStateSynced()
     {
+        if (_gesture == GestureState.Liquify && !_viewModel!.Session.IsLiquifying())
+            FinishLiquify(commit: false);
         if (_viewModel?.IsGalleryVisible != false) ClearPointerHover();
         if (_wand != null && _viewModel is not { ActiveTool: InkTool.Wand, IsGalleryVisible: false })
             CancelActiveGesture();
@@ -601,6 +609,8 @@ public sealed partial class CanvasControl : UserControl
 
     private void QueueViewportUpdate()
     {
+        if (_gesture == GestureState.Liquify && _liquifyCamera != LiquifyCamera)
+            FinishLiquify(commit: true);
         // Hit testing uses the camera fields immediately. Only presentation and its readouts wait for a frame.
         _viewportUpdatePending = true;
         RequestFrame();
@@ -763,6 +773,12 @@ public sealed partial class CanvasControl : UserControl
                 e.Capture();
             }
             e.MarkHandled();
+            return;
+        }
+
+        if (tool == InkTool.Liquify)
+        {
+            StartLiquify(e);
             return;
         }
 
@@ -953,6 +969,14 @@ public sealed partial class CanvasControl : UserControl
 
         switch (_gesture)
         {
+            case GestureState.Liquify:
+                if (pt.PointerDeviceType == PointerDeviceType.Pen && !pt.IsInRange)
+                    FinishLiquify(commit: true);
+                else
+                    PushLiquifySamples(e, released: false);
+                RefreshCursorOverlay();
+                break;
+
             case GestureState.Paint:
                 PushIntermediatePenSamples(e);
                 RefreshCursorOverlay();
@@ -1040,6 +1064,11 @@ public sealed partial class CanvasControl : UserControl
 
         switch (_gesture)
         {
+            case GestureState.Liquify:
+                PushLiquifySamples(e, released: true);
+                FinishLiquify(commit: true, releaseCapture: false);
+                break;
+
             case GestureState.Paint:
                 _airbrushTimer.Stop();
                 PushIntermediatePenSamples(e);
@@ -1348,6 +1377,7 @@ public sealed partial class CanvasControl : UserControl
 
     public void CancelActiveGesture()
     {
+        FinishLiquify(commit: false);
         CancelWand();
         _airbrushTimer.Stop();
         if (_viewModel != null)
@@ -1579,6 +1609,9 @@ public sealed partial class CanvasControl : UserControl
 
     private void HandlePointerExited(CanvasPoint point)
     {
+        if (_gesture == GestureState.Liquify && _activePointerId == point.PointerId
+            && (point.PointerDeviceType != PointerDeviceType.Pen || !point.IsInRange))
+            FinishLiquify(commit: !point.IsCanceled);
         if (_hoverPoint is not { } hover) return;
         if (hover.PointerId != point.PointerId || hover.PointerDeviceType != point.PointerDeviceType)
         {
@@ -1662,18 +1695,24 @@ public sealed partial class CanvasControl : UserControl
         }
 
         bool painting = _gesture == GestureState.Paint && _activePointerId == point.PointerId;
+        bool liquifying = _gesture == GestureState.Liquify && _activePointerId == point.PointerId;
         InkTool tool = painting ? _strokeTool : viewModel.ActiveTool;
         // The pen replaces the system cursor across the work area, including the canvas matte.
-        if (tool is not (InkTool.Brush or InkTool.Eraser or InkTool.Smudge) ||
-            _spaceHeld || _rotateKeyHeld || (!painting && (_gesture != GestureState.Idle || _altHeld)) ||
+        if (tool is not (InkTool.Brush or InkTool.Eraser or InkTool.Smudge or InkTool.Liquify) ||
+            _spaceHeld || _rotateKeyHeld || (!painting && !liquifying && (_gesture != GestureState.Idle || _altHeld)) ||
             (!isPen && !IsDocPointInBounds(ViewToDoc(p))))
         {
             HideBrushCursor();
             return;
         }
 
-        if (!painting && isPen && point.IsEraser) tool = InkTool.Eraser;
-        float size = tool == InkTool.Eraser ? viewModel.EraserSize : viewModel.BrushSize;
+        if (!painting && isPen && point.IsEraser && tool != InkTool.Liquify) tool = InkTool.Eraser;
+        float size = tool switch
+        {
+            InkTool.Liquify => liquifying ? _liquifyDiameter : viewModel.LiquifyDiameter,
+            InkTool.Eraser => viewModel.EraserSize,
+            _ => viewModel.BrushSize,
+        };
         var profile = tool == InkTool.Eraser
             ? new InkBrushProfile { TipShape = InkBrushTipShape.Round, Roundness = 1f, Hardness = viewModel.EraserHardness, PressureSizeEnabled = viewModel.EraserPressureSize ? (byte)1 : (byte)0 }
             : viewModel.BrushProfile;

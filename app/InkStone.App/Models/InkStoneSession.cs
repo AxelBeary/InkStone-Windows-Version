@@ -289,7 +289,8 @@ public sealed unsafe partial class InkStoneSession : IDisposable
     {
         lock (_sync)
         {
-            if (_engine != 0) InkStoneNative.inkstone_tool_set(_engine, tool);
+            if (_engine != 0 && InkStoneNative.inkstone_tool_set(_engine, tool) != InkStatus.Ok)
+                NotificationReceived?.Invoke(InkStoneNative.GetLastError() ?? "工具切换时无法提交液化");
         }
     }
 
@@ -438,6 +439,42 @@ public sealed unsafe partial class InkStoneSession : IDisposable
             if (_engine == 0) return;
             InkStoneNative.inkstone_stroke_cancel(_engine);
         }
+    }
+
+    public InkStatus BeginLiquify(in InkPenSample sample, InkLiquifyMode mode, int diameter)
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return InkStatus.ErrInvalidState;
+            var status = InkStoneNative.inkstone_liquify_begin(_engine, in sample, mode, diameter);
+            DrainNotificationsLocked();
+            return status;
+        }
+    }
+
+    public InkStatus MoveLiquify(ReadOnlySpan<InkPenSample> samples)
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return InkStatus.ErrInvalidState;
+            fixed (InkPenSample* ptr = samples)
+                return InkStoneNative.inkstone_liquify_move(_engine, ptr, (nuint)samples.Length);
+        }
+    }
+
+    public InkStatus EndLiquify(bool commit)
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return InkStatus.ErrInvalidState;
+            return commit ? InkStoneNative.inkstone_liquify_end(_engine) : InkStoneNative.inkstone_liquify_cancel(_engine);
+        }
+    }
+
+    public bool IsLiquifying()
+    {
+        lock (_sync)
+            return _engine != 0 && InkStoneNative.inkstone_liquify_active(_engine) != 0;
     }
 
     // Willow

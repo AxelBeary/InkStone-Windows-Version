@@ -906,6 +906,7 @@ impl<G: GpuBackend> Engine<G> {
     }
 
     pub fn apply_selection(&mut self, selection: Option<PixelMask<G::Texture>>) -> InkResult<()> {
+        self.end_liquify()?;
         let before = self.snapshot();
         let cost = before.mask.as_ref().map(|m| m.resident_bytes()).unwrap_or(0);
         self.mask = selection;

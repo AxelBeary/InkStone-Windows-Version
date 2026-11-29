@@ -36,6 +36,10 @@
 > (Get-FileHash .\InkStone-1.1.4-Windows-x64-Setup.exe -Algorithm SHA256).Hash
 > ```
 
+## 1.1.5 更新
+
+按 **Q** 或点击左侧「液化」，可推移、膨胀、收缩或旋转活动图层与蒙版。底栏可选择模式和输入直径，**[ / ]** 可逐档调整。每次接触可独立撤销。使用方法见[发行说明](docs/releases/1.1.5.md)。
+
 ## 1.1.4 更新
 
 数位笔兼容模式覆盖画布、色轮、侧栏、图层操作、滑块、菜单和浮动面板。如果用笔点按界面或拖动色轮时感觉延迟，可在 **帮助 → 启动兼容模式** 中开启。设置立即生效，重启后保留。同一菜单可切回普通模式。两种模式都可以用鼠标操作和键盘快捷键。
@@ -101,10 +105,10 @@
 | --- | --- |
 | 画笔、橡皮、涂抹、吸管、柳叶笔 | B、E、S、I、K |
 | 柳叶笔铺色 / 擦除 | Shift + K |
-| 套索、魔棒、移动、自由变换 | L、W、V、Ctrl + T |
+| 套索、魔棒、移动、液化、自由变换 | L、W、V、Q、Ctrl + T |
 | 临时取色、平移、旋转画布 | Alt、空格 + 拖动、R + 拖动 |
 | 缩放画布 | Z，然后上下拖动 |
-| 笔尖大小、不透明度 | [ / ]、数字 1–9 或 0 |
+| 笔尖或液化直径、不透明度 | [ / ]、数字 1–9 或 0 |
 | 适合窗口、实际像素 | Ctrl + 0、Ctrl + 1 |
 | 撤销、重做、保存 | Ctrl + Z、Ctrl + Shift + Z、Ctrl + S |
 | 新建图层、复制图层、向下合并 | Ctrl + Shift + N、Ctrl + J、Ctrl + E |
@@ -119,7 +123,7 @@
 
 ## 从源码构建与验证
 
-要构建与 1.1.4 安装包对应的版本，请使用 [v1.1.4 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.1.4)。
+当前源码构建 1.1.5。要构建与上方 1.1.4 安装包对应的版本，请使用 [v1.1.4 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.1.4)。
 
 需要 PowerShell 7、.NET SDK 10.0.301+、Rust 1.94+（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows 11 SDK 10.0.26100.0（含 `dxc.exe`）。构建安装包还需 Inno Setup 6，并将 `ISCC.exe` 加入 `PATH` 或传给 `-InnoCompiler`。
 

@@ -103,6 +103,7 @@ public static class StudioLabels
         InkTool.Lasso => "套索",
         InkTool.Wand => "魔棒",
         InkTool.Move => "移动",
+        InkTool.Liquify => "液化",
         InkTool.Transform => "自由变换",
         InkTool.Hand => "抓手",
         InkTool.Zoom => "缩放",
@@ -121,6 +122,7 @@ public static class StudioLabels
         InkTool.Lasso => "L",
         InkTool.Wand => "W",
         InkTool.Move => "V",
+        InkTool.Liquify => "Q",
         InkTool.Transform => "Ctrl+T",
         InkTool.Hand => "H",
         InkTool.Zoom => "Z",
@@ -580,6 +582,8 @@ public sealed partial class LayerItemViewModel : ObservableObject
 
 public sealed class WorkspaceStateModel
 {
+    public InkLiquifyMode LiquifyMode { get; set; }
+    public int LiquifyDiameter { get; set; } = 180;
     [JsonPropertyName("currentBrush")]
     public string CurrentBrush { get; set; } = "nineteen";
 

@@ -2,18 +2,26 @@
 #include "spectral.hlsli"
 
 // --- fillTex ---
-#ifdef ENTRY_FILLTEX
+#if defined(ENTRY_FILLTEX) || defined(ENTRY_FILL_RG32F)
 cbuffer FillConstants : register(b0) {
     float4 fillColor;
 };
+#ifdef ENTRY_FILL_RG32F
+RWTexture2D<float2> fillOut : register(u0);
+#else
 RWTexture2D<float4> fillOut : register(u0);
+#endif
 
 [numthreads(16, 8, 1)]
 void fillTex(uint3 tid : SV_DispatchThreadID) {
     uint w, h;
     fillOut.GetDimensions(w, h);
     if (tid.x < w && tid.y < h) {
+#ifdef ENTRY_FILL_RG32F
+        fillOut[tid.xy] = fillColor.xy;
+#else
         fillOut[tid.xy] = fillColor;
+#endif
     }
 }
 #endif

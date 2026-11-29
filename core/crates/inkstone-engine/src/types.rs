@@ -615,10 +615,11 @@ pub enum Tool {
     Transform = 10,
     Hand = 11,
     Zoom = 12,
+    Liquify = 13,
 }
 
 impl Tool {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Brush,
         Self::Smudge,
         Self::Eraser,
@@ -632,6 +633,7 @@ impl Tool {
         Self::Transform,
         Self::Hand,
         Self::Zoom,
+        Self::Liquify,
     ];
 
     pub fn from_i32(v: i32) -> Option<Self> {
@@ -649,6 +651,7 @@ impl Tool {
             10 => Some(Self::Transform),
             11 => Some(Self::Hand),
             12 => Some(Self::Zoom),
+            13 => Some(Self::Liquify),
             _ => None,
         }
     }
@@ -668,6 +671,7 @@ impl Tool {
             Self::Transform => "自由变换",
             Self::Hand => "抓手",
             Self::Zoom => "缩放",
+            Self::Liquify => "液化",
         }
     }
 

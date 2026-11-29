@@ -5,7 +5,7 @@
 .EXAMPLE
     ./scripts/test-pen-modes.ps1 -ExePath ./dist/extracted/app/InkStone.App.exe
 #>
-param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly, [switch]$MenuOnly)
+param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly, [switch]$MenuOnly, [switch]$LiquifyOnly)
 
 $ErrorActionPreference = 'Stop'
 if (![Environment]::Is64BitProcess) { throw 'Run in x64 PowerShell.' }
@@ -132,11 +132,59 @@ function Test-MouseAndShortcut($control, [bool]$priorUndo, [string]$mode) {
     Assert-History $priorUndo $true "$mode Ctrl+Z"
 }
 
+function Pick-LiquifyMode($picker, [string]$title) {
+    Tap-Control $picker
+    Tap-Control (Find-Control $name $title ([System.Windows.Automation.ControlType]::MenuItem))
+    [void](Wait-For "selected liquify mode $title" {
+        $picker.Current.ItemStatus -eq $title
+    })
+}
+
+function Test-Liquify([string]$inputMode) {
+    Write-Output "Checking liquify in $inputMode input mode."
+    $x = [int]($area.X + $area.Width * .48)
+    $y = [int]($area.Y + $area.Height * .48)
+    [PenModeTestInput]::PressKey($window, 0x42) # B
+    [PenModeTestInput]::Stroke($window, $x, ($y - 40), 0, 80)
+    Assert-History $true $false "$inputMode seed brush stroke"
+    [PenModeTestInput]::PressKey($window, 0x51) # Q
+    $picker = Find-Control $id 'LiquifyMode'
+    $slider = Find-Control $id 'LiquifyDiameterSlider'
+    [void](Find-Control $id 'LiquifyDiameter')
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    $initialSize = $range.Current.Value
+    [PenModeTestInput]::PressKey($window, 0xdb) # [
+    [void](Wait-For 'liquify diameter decrement' { $range.Current.Value -lt $initialSize })
+    [PenModeTestInput]::PressKey($window, 0xdd) # ]
+    [void](Wait-For 'liquify diameter restore' { [Math]::Abs($range.Current.Value - $initialSize) -lt .003 })
+
+    [PenModeTestInput]::MouseClick($window, $x, $y)
+    [PenModeTestInput]::UndoShortcut($window)
+    Assert-History $false $true "$inputMode push click does not create history"
+    Invoke-Control $redo
+    Assert-History $true $false "$inputMode restored brush stroke"
+    [PenModeTestInput]::Stroke($window, ($x - 20), $y, 40, 0)
+    [PenModeTestInput]::UndoShortcut($window)
+    Assert-History $true $true "$inputMode liquify push and undo"
+
+    Pick-LiquifyMode $picker '膨胀'
+    [PenModeTestInput]::Stroke($window, ($x + 8), $y, 0, 0, 0x1b) # Esc during contact
+    Assert-History $true $true "$inputMode Esc rolls back a held contact"
+    [PenModeTestInput]::MouseClick($window, ($x + 8), $y)
+    Assert-History $true $false "$inputMode mouse expand"
+    [PenModeTestInput]::UndoShortcut($window)
+    Assert-History $true $true "$inputMode expand undo"
+    [PenModeTestInput]::UndoShortcut($window)
+    Assert-History $false $true "$inputMode clean history"
+    Pick-LiquifyMode $picker '推移'
+}
+
 # InkStone reads LOCALAPPDATA at startup. Each run gets its own empty gallery.
 $testRoot = [IO.Directory]::CreateTempSubdirectory('InkStone-pen-modes-').FullName
 $process = $null
 try {
-    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -WindowStyle Hidden -Environment @{ LOCALAPPDATA = $testRoot }
+    $windowStyle = if ($LiquifyOnly) { 'Normal' } else { 'Hidden' }
+    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -WindowStyle $windowStyle -Environment @{ LOCALAPPDATA = $testRoot }
     $window = Wait-For 'main window' {
         $process.Refresh()
         if ($process.MainWindowHandle -ne [IntPtr]::Zero) { $process.MainWindowHandle }
@@ -152,6 +200,19 @@ try {
     if ([PenModeTestInput]::FindNativeSurface($window) -ne [IntPtr]::Zero) { throw 'Native window exists in default mode' }
     if ([PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface') -ne [IntPtr]::Zero) { throw 'Native UI window exists in default mode' }
     Assert-History $false $false
+    if ($LiquifyOnly) {
+        [void](Wait-For 'foreground test window' {
+            if ([PenModeTestInput]::GetForegroundWindow() -ne $window) {
+                [void][PenModeTestInput]::SetForegroundWindow($window)
+            }
+            [PenModeTestInput]::GetForegroundWindow() -eq $window
+        })
+        Test-Liquify 'default'
+        Switch-Mode $true
+        Test-Liquify 'compatibility'
+        Write-Output 'PASS: Liquify mode popup, diameter shortcuts, mouse, pen, Esc, and undo in both input routes.'
+        return
+    }
     if (!$HitTestOnly -and !$MenuOnly) { Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode' }
 
     Switch-Mode $true
@@ -274,6 +335,10 @@ try {
     Assert-History $true $false
     Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $true 'restored default mode'
     Write-Output 'PASS: pen in the top toolbar, color and inspector actions, mouse and keyboard in both modes, cross-mode pen and undo/redo.'
+}
+catch {
+    Write-Output "Test failure: $($_.Exception.Message)"
+    throw
 }
 finally {
     if ($process -and !$process.HasExited) {

@@ -93,13 +93,20 @@ public static class PenModeTestInput
             new MouseOrKeyInput { Type = 1, VirtualKey = 0x5a, KeyFlags = 2 }, new MouseOrKeyInput { Type = 1, VirtualKey = 0x11, KeyFlags = 2 });
     }
 
+    public static void PressKey(IntPtr owner, ushort key)
+    {
+        if (GetForegroundWindow() != owner) throw new InvalidOperationException("The test window must be in the foreground.");
+        Send(new MouseOrKeyInput { Type = 1, VirtualKey = key },
+            new MouseOrKeyInput { Type = 1, VirtualKey = key, KeyFlags = 2 });
+    }
+
     private static void Send(params MouseOrKeyInput[] input)
     {
         if (SendInput((uint)input.Length, input, Marshal.SizeOf<MouseOrKeyInput>()) != input.Length)
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    public static void Stroke(IntPtr owner, int x, int y, int dx = 32, int dy = 0)
+    public static void Stroke(IntPtr owner, int x, int y, int dx = 32, int dy = 0, ushort interruptKey = 0)
     {
         var device = CreateSyntheticPointerDevice(3 /* PT_PEN */, 1, 3 /* no feedback */);
         if (device == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateSyntheticPointerDevice failed");
@@ -121,6 +128,7 @@ public static class PenModeTestInput
                 if (!InjectSyntheticPointerInput(device, ref packet, 1))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), $"InjectSyntheticPointerInput failed at sample {i}");
                 Thread.Sleep(15);
+                if (i == 3 && interruptKey != 0) PressKey(owner, interruptKey);
             }
         }
         finally { DestroySyntheticPointerDevice(device); }

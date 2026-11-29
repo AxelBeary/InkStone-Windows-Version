@@ -9,6 +9,7 @@ pub struct Pipelines {
     pub graphics_root_sig: ID3D12RootSignature,
 
     pub fill_tex: ID3D12PipelineState,
+    pub fill_rg32f: ID3D12PipelineState,
     pub paint: ID3D12PipelineState,
     pub paint_pingpong: ID3D12PipelineState,
     pub paint_willow: ID3D12PipelineState,
@@ -36,6 +37,8 @@ pub struct Pipelines {
     pub bounds_k: ID3D12PipelineState,
     pub lift: ID3D12PipelineState,
     pub warp: ID3D12PipelineState,
+    pub liquify: ID3D12PipelineState,
+    pub compare_liquify_tile: ID3D12PipelineState,
     pub edit_selection: ID3D12PipelineState,
     pub apply_gradient: ID3D12PipelineState,
 
@@ -53,6 +56,7 @@ impl Pipelines {
 
         Ok(Self {
             fill_tex: create_compute_pso(device, &compute_root_sig, dxil::FILL_TEX, "fillTex")?,
+            fill_rg32f: create_compute_pso(device, &compute_root_sig, dxil::FILL_RG32F, "fillRg32f")?,
             paint: create_compute_pso(device, &compute_root_sig, dxil::PAINT, "paint")?,
             paint_pingpong: create_compute_pso(device, &compute_root_sig, dxil::PAINT_PINGPONG, "paint_pingpong")?,
             paint_willow: create_compute_pso(device, &compute_root_sig, dxil::PAINT_WILLOW, "paintWillow")?,
@@ -90,6 +94,8 @@ impl Pipelines {
             bounds_k: create_compute_pso(device, &compute_root_sig, dxil::BOUNDS_K, "boundsK")?,
             lift: create_compute_pso(device, &compute_root_sig, dxil::LIFT, "lift")?,
             warp: create_compute_pso(device, &compute_root_sig, dxil::WARP, "warp")?,
+            liquify: create_compute_pso(device, &compute_root_sig, dxil::LIQUIFY, "liquify")?,
+            compare_liquify_tile: create_compute_pso(device, &compute_root_sig, dxil::COMPARE_LIQUIFY_TILE, "compareLiquifyTile")?,
             edit_selection: create_compute_pso(device, &compute_root_sig, dxil::EDIT_SELECTION, "editSelection")?,
             apply_gradient: create_compute_pso(device, &compute_root_sig, dxil::APPLY_GRADIENT, "applyGradient")?,
 

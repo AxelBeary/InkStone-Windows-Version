@@ -91,6 +91,40 @@ fn recovery_snapshot_preserves_unsaved_content_and_original() {
 }
 
 #[test]
+fn ffi_liquify_contact_and_tool_switch() {
+    let start = InkPenSample { x: 64.5, y: 64.5, pressure: 1.0, ..Default::default() };
+    let end = InkPenSample { x: 90.5, timestamp: 0.1, ..start };
+    unsafe {
+        let engine = inkstone_engine_create(128, 128, 144, 0, INK_FALSE);
+        assert!(!engine.is_null());
+        assert_eq!(inkstone_liquify_active(ptr::null()), INK_FALSE);
+        assert_eq!(inkstone_liquify_begin(engine, ptr::null(), 0, 64.0), INK_ERR_NULL_POINTER);
+        assert_eq!(inkstone_liquify_begin(engine, &start, 5, 64.0), INK_ERR_INVALID_ARG);
+        assert_eq!(inkstone_liquify_begin(engine, &start, 0, f32::NAN), INK_ERR_INVALID_ARG);
+        assert_eq!(inkstone_liquify_begin(engine, &start, 0, 64.0), INK_ERR_INVALID_STATE);
+        assert_eq!(inkstone_stroke_begin(engine, 0, 123), INK_OK);
+        assert_eq!(inkstone_stroke_push_samples(engine, &start, 1), INK_OK);
+        assert_eq!(inkstone_stroke_end(engine), INK_OK);
+        assert_eq!(inkstone_tool_set(engine, 13), INK_OK);
+        assert_eq!(inkstone_tool_get(engine), 13);
+        assert_eq!(inkstone_liquify_begin(engine, &start, 0, 96.0), INK_OK);
+        assert_eq!(inkstone_liquify_active(engine), INK_TRUE);
+        assert_eq!(inkstone_liquify_move(engine, &end, 1), INK_OK);
+        assert_eq!(inkstone_tool_set(engine, 0), INK_OK);
+        assert_eq!(inkstone_liquify_active(engine), INK_FALSE);
+        let mut info = InkDocumentInfo::default();
+        assert_eq!(inkstone_undo(engine), INK_OK);
+        assert_eq!(inkstone_doc_get_info(engine, &mut info), INK_OK);
+        assert_eq!((info.can_undo, info.can_redo), (INK_TRUE, INK_TRUE));
+        assert_eq!(inkstone_redo(engine), INK_OK);
+        assert_eq!(inkstone_liquify_begin(engine, &start, 1, 64.0), INK_OK);
+        assert_eq!(inkstone_liquify_cancel(engine), INK_OK);
+        assert_eq!(inkstone_liquify_active(engine), INK_FALSE);
+        inkstone_engine_destroy(engine);
+    }
+}
+
+#[test]
 fn ffi_color_math_and_static_json_endpoints() {
     let rgb = InkColorC {
         r: 0.9,

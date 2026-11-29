@@ -271,6 +271,21 @@ public static unsafe partial class InkStoneNative
     public static partial InkStatus inkstone_stroke_end(nint engine);
 
     [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_liquify_begin(nint engine, in InkPenSample sample, InkLiquifyMode mode, float diameter);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_liquify_move(nint engine, InkPenSample* samples, nuint count);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_liquify_end(nint engine);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_liquify_cancel(nint engine);
+
+    [LibraryImport(DllName)]
+    public static partial byte inkstone_liquify_active(nint engine);
+
+    [LibraryImport(DllName)]
     public static partial InkStatus inkstone_stroke_cancel(nint engine);
 
     // 7. Willow Tool

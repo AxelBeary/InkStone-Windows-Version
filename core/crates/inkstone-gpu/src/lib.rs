@@ -16,6 +16,27 @@ pub use context::{BoundsQueryEntry, GpuBatch, GpuContext, ThumbDrawQuad};
 pub use presenter::SwapChainPresenter;
 pub use texture::{GpuTexture, TextureFormat, TILE_BYTES, TILE_SIDE};
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct LiquifyParams {
+    pub region: RegionGpu,
+    pub canvas: [u32; 2],
+    pub mode: u32,
+    pub flags: u32,
+    pub dab: [f32; 4],
+    pub mask_mapping: [i32; 4],
+    pub inverse_radius_sq: f32,
+    pub padding: [f32; 3],
+}
+
+impl LiquifyParams {
+    pub const CHECKPOINT: u32 = 1;
+    pub const REPLACING_PREVIEW: u32 = 2;
+    pub const HAS_FIELD: u32 = 4;
+    pub const WRITE_COLOR: u32 = 8;
+    pub const ALPHA_LOCK: u32 = 16;
+}
+
 #[derive(Debug, Clone)]
 pub enum GpuError {
     AdapterNotFound(String),

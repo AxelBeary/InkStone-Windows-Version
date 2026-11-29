@@ -21,6 +21,7 @@ pub enum TextureFormat {
     R8Unorm,
     R16Float,
     Rgba16Float,
+    Rg32Float,
     Rgba32Float,
 }
 
@@ -32,6 +33,7 @@ impl TextureFormat {
             Self::R8Unorm => DXGI_FORMAT_R8_UNORM,
             Self::R16Float => DXGI_FORMAT_R16_FLOAT,
             Self::Rgba16Float => DXGI_FORMAT_R16G16B16A16_FLOAT,
+            Self::Rg32Float => DXGI_FORMAT_R32G32_FLOAT,
             Self::Rgba32Float => DXGI_FORMAT_R32G32B32A32_FLOAT,
         }
     }
@@ -41,7 +43,7 @@ impl TextureFormat {
             Self::R8Unorm => 1,
             Self::R16Float => 2,
             Self::Rgba8Unorm | Self::Bgra8Unorm => 4,
-            Self::Rgba16Float => 8,
+            Self::Rgba16Float | Self::Rg32Float => 8,
             Self::Rgba32Float => 16,
         }
     }

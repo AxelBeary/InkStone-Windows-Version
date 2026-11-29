@@ -512,8 +512,10 @@ pub unsafe extern "C" fn inkstone_tool_set(engine: *mut InkEngine, tool: InkTool
             return Err(InkError::NullPointer("engine".into()));
         }
         let t = parse_tool(tool)?;
-        (*engine).inner.lock().tool = t;
-        Ok(())
+        let mut editor = (*engine).inner.lock();
+        let finish = if t != Tool::Liquify { editor.end_liquify() } else { Ok(()) };
+        editor.tool = t;
+        finish
     })
 }
 
@@ -941,6 +943,67 @@ pub unsafe extern "C" fn inkstone_stroke_cancel(engine: *mut InkEngine) -> InkSt
         (*engine).inner.lock().cancel_stroke();
         Ok(())
     })
+}
+
+// ============================================================================
+// Liquify
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_liquify_begin(
+    engine: *mut InkEngine, sample: *const InkPenSample, mode: u32, diameter: f32,
+) -> InkStatus {
+    ffi_guard(|| {
+        let engine = engine.as_ref().ok_or_else(|| InkError::NullPointer("engine".into()))?;
+        let sample = sample.as_ref().ok_or_else(|| InkError::NullPointer("sample".into()))?;
+        let mode = inkstone_engine::engine::liquify::LiquifyMode::from_u32(mode)
+            .ok_or_else(|| InkError::InvalidArg(format!("无效液化模式: {mode}")))?;
+        if !engine.inner.lock().begin_liquify(Sample::from(*sample), mode, diameter)? {
+            return Err(InkError::InvalidState("无法从此处开始液化".into()));
+        }
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_liquify_move(
+    engine: *mut InkEngine, samples: *const InkPenSample, count: usize,
+) -> InkStatus {
+    ffi_guard(|| {
+        let engine = engine.as_ref().ok_or_else(|| InkError::NullPointer("engine".into()))?;
+        if count == 0 {
+            return Ok(());
+        }
+        if samples.is_null() {
+            return Err(InkError::NullPointer("samples".into()));
+        }
+        let samples: Vec<_> = std::slice::from_raw_parts(samples, count).iter().copied().map(Sample::from).collect();
+        engine.inner.lock().move_liquify(&samples)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_liquify_end(engine: *mut InkEngine) -> InkStatus {
+    ffi_guard(|| {
+        let engine = engine.as_ref().ok_or_else(|| InkError::NullPointer("engine".into()))?;
+        engine.inner.lock().end_liquify()
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_liquify_cancel(engine: *mut InkEngine) -> InkStatus {
+    ffi_guard(|| {
+        let engine = engine.as_ref().ok_or_else(|| InkError::NullPointer("engine".into()))?;
+        engine.inner.lock().cancel_liquify();
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_liquify_active(engine: *const InkEngine) -> InkBool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        u8::from(engine.as_ref().is_some_and(|engine| engine.inner.lock().is_liquifying()))
+    })).unwrap_or(0)
 }
 
 // ============================================================================
