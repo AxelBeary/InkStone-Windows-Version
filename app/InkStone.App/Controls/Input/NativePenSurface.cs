@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using InkStone.App.Shortcuts;
+using InkStone.App.Shortcuts.Win32;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -21,6 +23,8 @@ internal sealed partial class NativePenSurface : IDisposable
     private readonly AppWindow _appWindow;
     private readonly nint _owner;
     private readonly SubclassProcedure _procedure;
+    private readonly AltGrFilter _altGrFilter = new();
+    private WintabPenBridge? _wintab;
     private nint _window;
     internal bool OwnsWindow(nint target) => _window != 0 && _window == target;
     private RectInt? _bounds;
@@ -54,8 +58,26 @@ internal sealed partial class NativePenSurface : IDisposable
             Dispose();
             throw error;
         }
+        _wintab = WintabPenBridge.TryCreate(_window, ScreenToDip, DeliverWintabPacket);
         _target.Surface.LayoutUpdated += LayoutChanged;
         _appWindow.Changed += WindowChanged;
+    }
+
+    private Point ScreenToDip(int screenX, int screenY) =>
+        _scale > 0 ? new Point((screenX - _origin.X) / _scale, (screenY - _origin.Y) / _scale) : default;
+
+    private void DeliverWintabPacket(PenEvent kind, CanvasPoint point)
+    {
+        if (!_bounds.HasValue) return;
+        if (kind == PenEvent.Pressed)
+        {
+            if (_touches.Count != 0) _ignoreTouchUntilLift = true;
+            CancelTouchStroke();
+            _contact = point.PointerId;
+        }
+        _target.Deliver(kind, new CanvasPointerEvent(point, CurrentFilteredModifiers(), []));
+        if ((kind is PenEvent.Released or PenEvent.Canceled) && _contact == point.PointerId)
+            _contact = null;
     }
 
     private void LayoutChanged(object? sender, object args) => UpdateBounds();
@@ -68,6 +90,8 @@ internal sealed partial class NativePenSurface : IDisposable
     internal void Hide()
     {
         _contact = null;
+        _wintab?.ResetState(emitCancel: false);
+        _altGrFilter.Reset();
         ResetTouch();
         if (_bounds != null && _window != 0) ShowWindow(_window, 0);
         _bounds = null;
@@ -160,6 +184,7 @@ internal sealed partial class NativePenSurface : IDisposable
     {
         if (message == 0x21) return 3; // WM_MOUSEACTIVATE / MA_NOACTIVATE
         if (message == 0x2cc) return 1; // WM_TABLET_QUERYSYSTEMGESTURESTATUS / TABLET_DISABLE_PRESSANDHOLD
+        if (_wintab is not null && _wintab.TryProcessMessage(message, wp, lp)) return 0;
         if (message == 0x84) // WM_NCHITTEST
         {
             // The system also hit-tests an incoming pen with IMDT_UNAVAILABLE.
@@ -182,6 +207,7 @@ internal sealed partial class NativePenSurface : IDisposable
         if (message == CaptureChanged && _contact == id)
         {
             _contact = null;
+            _wintab?.ResetState(emitCancel: false);
             if (_target.ActivePointerId == id) _target.CancelGesture();
             return 0;
         }
@@ -190,6 +216,9 @@ internal sealed partial class NativePenSurface : IDisposable
         {
             if (GetPointerPenInfo(id, out var pen))
             {
+                // GUARD-2: Suppress duplicate WM_POINTER pen frames while an active Wintab
+                // driver is delivering WT_PACKET frames in the current proximity session.
+                if (_wintab?.IsActiveStream == true) return 0;
                 Receive(message, pen);
                 return 0;
             }
@@ -239,29 +268,51 @@ internal sealed partial class NativePenSurface : IDisposable
     {
         var p = pen.Pointer;
         ulong us = p.Counter == 0 ? (ulong)p.Time * 1000 : (ulong)(p.Counter * (1_000_000d / Stopwatch.Frequency));
+        bool isLeft = (p.Flags & 0x10) != 0;
+        bool isRight = (p.Flags & 0x20) != 0;
+        bool isMiddle = (p.Flags & 0x40) != 0;
+        bool isBarrel = (pen.Flags & 0x1) != 0;
+        bool isInverted = (pen.Flags & 0x2) != 0;
+        bool isEraser = (pen.Flags & 0x6) != 0; // PEN_FLAG_INVERTED | PEN_FLAG_ERASER
         return new CanvasPoint(Position(p), p.Id, p.Frame, us, PointerDeviceType.Pen,
-            (p.Flags & 4) != 0, (p.Flags & 2) != 0, (p.Flags & 0x8000) != 0, (p.Flags & 16) != 0, false,
-            (pen.Flags & 6) != 0, (pen.Mask & 1) != 0 ? pen.Pressure / 1024f : 0.5f,
+            (p.Flags & 4) != 0, (p.Flags & 2) != 0, (p.Flags & 0x8000) != 0, isLeft, isMiddle,
+            isEraser, (pen.Mask & 1) != 0 ? pen.Pressure / 1024f : 0.5f,
             (pen.Mask & 4) != 0 ? pen.TiltX : 0, (pen.Mask & 8) != 0 ? pen.TiltY : 0,
-            (pen.Mask & 2) != 0 ? pen.Rotation : 0);
+            (pen.Mask & 2) != 0 ? pen.Rotation : 0,
+            isRight, isBarrel, isInverted);
     }
 
     private Point Position(PointerInfo p) =>
         new((p.Location.X - _origin.X) / _scale, (p.Location.Y - _origin.Y) / _scale);
 
-    private static VirtualKeyModifiers Modifiers(uint keyStates)
+    private VirtualKeyModifiers CurrentFilteredModifiers()
     {
+        var snap = Win32KeyboardLayout.ReadPhysicalModifierSnapshot();
+        var filtered = _altGrFilter.SyncModifierSnapshot(
+            snap.LeftCtrl, snap.RightCtrl, snap.LeftAlt, snap.RightAlt,
+            snap.LeftShift, snap.RightShift, snap.LeftWin, snap.RightWin,
+            Win32KeyboardLayout.CurrentLayoutHasAltGr());
         var modifiers = VirtualKeyModifiers.None;
-        if ((keyStates & 4) != 0) modifiers |= VirtualKeyModifiers.Shift;
-        if ((keyStates & 8) != 0) modifiers |= VirtualKeyModifiers.Control;
-        if (GetKeyState(0x12) < 0) modifiers |= VirtualKeyModifiers.Menu;
+        if (filtered.HasFlag(WinModifiers.Shift)) modifiers |= VirtualKeyModifiers.Shift;
+        if (filtered.HasFlag(WinModifiers.Control)) modifiers |= VirtualKeyModifiers.Control;
+        if (filtered.HasFlag(WinModifiers.Alt)) modifiers |= VirtualKeyModifiers.Menu;
         return modifiers;
+    }
+
+    private VirtualKeyModifiers Modifiers(uint keyStates)
+    {
+        // Filter synthetic ISO AltGr (LeftCtrl + RightAlt) consistently in Compatibility Mode too.
+        var filtered = CurrentFilteredModifiers();
+        if ((keyStates & 4) != 0) filtered |= VirtualKeyModifiers.Shift;
+        return filtered;
     }
 
     public void Dispose()
     {
         _target.Surface.LayoutUpdated -= LayoutChanged;
         _appWindow.Changed -= WindowChanged;
+        _wintab?.Dispose();
+        _wintab = null;
         if (_window == 0) return;
         RemoveWindowSubclass(_window, _procedure, 1);
         DestroyWindow(_window);
@@ -300,7 +351,6 @@ internal sealed partial class NativePenSurface : IDisposable
     [DllImport("user32")] private static extern bool GetPointerPenInfo(uint id, out PenInfo info);
     [DllImport("user32")] private static extern bool GetPointerInfo(uint id, out PointerInfo info);
     [DllImport("user32")] private static extern unsafe bool GetPointerPenInfoHistory(uint id, ref uint count, PenInfo* buffer);
-    [DllImport("user32")] private static extern short GetKeyState(int key);
     [DllImport("user32")] private static extern nint SetCursor(nint cursor);
     [DllImport("gdi32")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
     [DllImport("gdi32")] private static extern int CombineRgn(nint dest, nint src, nint other, int mode);

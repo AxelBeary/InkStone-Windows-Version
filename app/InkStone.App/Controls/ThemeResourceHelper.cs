@@ -30,6 +30,21 @@ public static class ThemeResourceHelper
             return localFound;
         }
 
+        // WinUI 3 XamlControlsResources stores Dark theme brushes under ThemeDictionaries["Default"]
+        // (while App.xaml uses "Dark"). Check "Default" for Dark theme before falling back to
+        // top-level resources, which otherwise resolve to Light theme values when OS theme is Light.
+        if (themeKey == "Dark")
+        {
+            if (TryFindInDictionary(Application.Current.Resources, "Default", key, out Brush? defaultFound) && defaultFound != null)
+            {
+                return defaultFound;
+            }
+            if (element.Resources != null && TryFindInDictionary(element.Resources, "Default", key, out Brush? localDefaultFound) && localDefaultFound != null)
+            {
+                return localDefaultFound;
+            }
+        }
+
         if (Application.Current.Resources.TryGetValue(key, out object? fallback) && fallback is Brush fallbackBrush)
         {
             return fallbackBrush;

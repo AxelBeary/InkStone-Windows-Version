@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ptr::NonNull;
 
 use windows::Win32::Graphics::Direct3D12::*;
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_UNKNOWN};
 
 use crate::GpuError;
 
@@ -213,6 +213,73 @@ impl ReadbackStaging {
         self.capacity = alloc_size;
         self.resource = Some(res.clone());
         Ok(res)
+    }
+}
+
+/// Persistent two-slot `1x1` RGBA8 readback staging buffer for low-latency eyedropper sampling.
+/// Each slot is aligned to `D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT` (512 bytes) with a 256-byte row pitch,
+/// avoiding per-sample heap allocation, `GetCopyableFootprints`, and kernel `Map`/`Unmap` overhead.
+pub struct PixelReadbackStaging {
+    pub resource: ID3D12Resource,
+    mapped: NonNull<u8>,
+}
+
+// SAFETY: `mapped` points to the persistently mapped readback resource owned exclusively by `GpuInner`
+// behind its submission mutex; slots are only read after their targeted copy fence completes.
+unsafe impl Send for PixelReadbackStaging {}
+
+impl PixelReadbackStaging {
+    pub const SLOT_COUNT: usize = 2;
+    pub const SLOT_STRIDE: u64 = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT as u64; // 512 bytes
+    pub const ROW_PITCH: u32 = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT; // 256 bytes
+
+    pub fn new(device: &ID3D12Device) -> Result<Self, GpuError> {
+        let total_bytes = (Self::SLOT_COUNT as u64) * Self::SLOT_STRIDE;
+        let resource = create_buffer_resource(
+            device,
+            total_bytes,
+            D3D12_HEAP_TYPE_READBACK,
+            D3D12_RESOURCE_FLAG_NONE,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+        )?;
+        let mut ptr = std::ptr::null_mut();
+        unsafe { resource.Map(0, None, Some(&mut ptr)) }
+            .map_err(|e| GpuError::from_hresult("Map persistent 1x1 readback staging", e))?;
+        let mapped = NonNull::new(ptr.cast::<u8>())
+            .ok_or_else(|| GpuError::D3D12("1x1 readback Map returned null".into(), -1))?;
+        Ok(Self { resource, mapped })
+    }
+
+    #[inline]
+    pub const fn placed_footprint(&self, slot: usize, format: DXGI_FORMAT) -> D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: (slot as u64) * Self::SLOT_STRIDE,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                Format: format,
+                Width: 1,
+                Height: 1,
+                Depth: 1,
+                RowPitch: Self::ROW_PITCH,
+            },
+        }
+    }
+
+    #[inline]
+    pub fn read_rgba8(&self, slot: usize) -> [u8; 4] {
+        debug_assert!(slot < Self::SLOT_COUNT);
+        let offset = slot * (Self::SLOT_STRIDE as usize);
+        let mut px = [0u8; 4];
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.mapped.as_ptr().add(offset), px.as_mut_ptr(), 4);
+        }
+        px
+    }
+}
+
+impl Drop for PixelReadbackStaging {
+    fn drop(&mut self) {
+        let empty_written = D3D12_RANGE { Begin: 0, End: 0 };
+        unsafe { self.resource.Unmap(0, Some(&empty_written)) };
     }
 }
 

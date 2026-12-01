@@ -47,9 +47,6 @@
                     Minimum="0"
                     Maximum="100"
                     ValueChanged="OnOpacitySliderChanged"
-                    PointerPressed="OnOpacitySliderPointerPressed"
-                    PointerReleased="OnOpacitySliderPointerReleased"
-                    PointerCaptureLost="OnOpacitySliderCaptureLost"
                     AutomationProperties.AutomationId="LayersOpacitySlider"
                     AutomationProperties.Name="图层不透明度" />
             </StackPanel>

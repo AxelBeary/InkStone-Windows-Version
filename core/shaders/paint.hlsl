@@ -2,12 +2,14 @@
 #include "spectral.hlsli"
 
 // --- fillTex ---
-#if defined(ENTRY_FILLTEX) || defined(ENTRY_FILL_RG32F)
+#if defined(ENTRY_FILLTEX) || defined(ENTRY_FILL_RG32F) || defined(ENTRY_FILL_R)
 cbuffer FillConstants : register(b0) {
     float4 fillColor;
 };
 #ifdef ENTRY_FILL_RG32F
 RWTexture2D<float2> fillOut : register(u0);
+#elif defined(ENTRY_FILL_R)
+RWTexture2D<float> fillOut : register(u0);
 #else
 RWTexture2D<float4> fillOut : register(u0);
 #endif
@@ -19,6 +21,8 @@ void fillTex(uint3 tid : SV_DispatchThreadID) {
     if (tid.x < w && tid.y < h) {
 #ifdef ENTRY_FILL_RG32F
         fillOut[tid.xy] = fillColor.xy;
+#elif defined(ENTRY_FILL_R)
+        fillOut[tid.xy] = fillColor.x;
 #else
         fillOut[tid.xy] = fillColor;
 #endif
@@ -172,6 +176,28 @@ float4 applyPaint(float4 old, float3 ink, float coverage, uint flags) {
     return float4(color * alpha, alpha);
 }
 
+float4 ditherPaint(float4 color, int2 doc, uint flags) {
+    uint bits = hash2(asuint(doc));
+    bool locked = (flags & 1u) != 0u;
+    float alpha = color.a;
+    float3 rgb = color.rgb;
+    if (!locked && alpha > 0.0f && alpha < 1.0f) {
+        float offset = ((float(bits & 4095u) + 0.5f) / 4096.0f - 0.5f) / 255.0f;
+        float quantized = floor(saturate(alpha + offset) * 255.0f + 0.5f) / 255.0f;
+        rgb *= quantized / alpha;
+        alpha = quantized;
+    }
+    if (alpha > 0.0f) {
+        float colorOffset = ((float((bits >> 12) & 4095u) + 0.5f) / 4096.0f - 0.5f) / 255.0f;
+        float lo = 1e-5f;
+        float hi = alpha - 1e-5f;
+        if (rgb.x > lo && rgb.x < hi) rgb.x = clamp(rgb.x + colorOffset, 0.0f, alpha);
+        if (rgb.y > lo && rgb.y < hi) rgb.y = clamp(rgb.y + colorOffset, 0.0f, alpha);
+        if (rgb.z > lo && rgb.z < hi) rgb.z = clamp(rgb.z + colorOffset, 0.0f, alpha);
+    }
+    return float4(rgb, alpha);
+}
+
 // --- paintWillow ---
 #ifdef ENTRY_PAINTWILLOW
 cbuffer WillowConstants : register(b0) {
@@ -258,6 +284,10 @@ void paint(uint3 tid3 : SV_DispatchThreadID) {
     }
     coverageTex[p] = accumulated;
     float a = saturate(accumulated * s.controls.x * mask);
-    paintDst[p] = applyPaint(paintOriginal.Load(int3(p, 0)), s.color.rgb, a, s.flags.w);
+    float4 outColor = applyPaint(paintOriginal.Load(int3(p, 0)), s.color.rgb, a, s.flags.w);
+    if (s.controls.z < 0.99f && a > 0.0f && (s.flags.w & 3u) != 3u) {
+        outColor = ditherPaint(outColor, doc, s.flags.w);
+    }
+    paintDst[p] = outColor;
 }
 #endif

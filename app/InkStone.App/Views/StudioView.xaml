@@ -68,7 +68,7 @@
                             Click="BgSwatch_Click"
                             AutomationProperties.AutomationId="BtnRailBgColor"
                             AutomationProperties.Name="背景色，点击交换前景色与背景色"
-                            ToolTipService.ToolTip="背景色 · 点击或按 X 交换颜色">
+                            ToolTipService.ToolTip="背景色">
                             <Border x:Name="RailBackgroundSwatch" Width="18" Height="18" CornerRadius="3" BorderThickness="1" />
                         </Button>
                         <Button
@@ -86,7 +86,7 @@
                             Click="FgSwatch_Click"
                             AutomationProperties.AutomationId="BtnRailFgColor"
                             AutomationProperties.Name="前景色，点击打开调色板"
-                            ToolTipService.ToolTip="前景色 · 点击打开颜色面板">
+                            ToolTipService.ToolTip="前景色">
                             <Border x:Name="RailForegroundSwatch" Width="22" Height="22" CornerRadius="4" BorderThickness="1" />
                         </Button>
                     </Grid>
@@ -315,7 +315,7 @@
                     AutomationProperties.AutomationId="BtnResetOrientation"
                     AutomationProperties.Name="重置画布旋转与翻转"
                     AutomationProperties.ItemStatus="0°"
-                    ToolTipService.ToolTip="点击重置画布旋转与翻转 (\)">
+                    ToolTipService.ToolTip="点击重置画布旋转与翻转">
                     <Grid ColumnSpacing="4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="12" />
@@ -355,7 +355,7 @@
                     Click="FlipH_Click"
                     AutomationProperties.AutomationId="BtnFlipViewH"
                     AutomationProperties.Name="水平翻转视图"
-                    ToolTipService.ToolTip="水平翻转视图 (F)">
+                    ToolTipService.ToolTip="水平翻转视图">
                     <PathIcon Width="14" Height="14" Data="F0 M7.5,1 H8.5 V15 H7.5 Z M2,12 L6,4 V12 Z M10,4 L14,12 H10 Z M11,7.8 L12.6,11 H11 Z" />
                 </ToggleButton>
 
@@ -379,16 +379,16 @@
                         </Grid>
                     </DropDownButton.Content>
                     <DropDownButton.Flyout>
-                        <MenuFlyout Placement="Top">
-                            <MenuFlyoutItem Text="适合窗口 (Ctrl+0)" Click="ZoomFit_Click" />
+                        <MenuFlyout x:Name="ZoomMenuFlyout" Placement="Top" Opening="ZoomMenuFlyout_Opening">
+                            <MenuFlyoutItem x:Name="ZoomFitMenuItem" Text="适合窗口" Click="ZoomFit_Click" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="25%" Tag="0.25" Click="ZoomPreset_Click" />
                             <MenuFlyoutItem Text="50%" Tag="0.5" Click="ZoomPreset_Click" />
-                            <MenuFlyoutItem Text="100% (Ctrl+1)" Tag="1.0" Click="ZoomPreset_Click" />
+                            <MenuFlyoutItem x:Name="ZoomActualMenuItem" Text="100%" Tag="1.0" Click="ZoomPreset_Click" />
                             <MenuFlyoutItem Text="200%" Tag="2.0" Click="ZoomPreset_Click" />
                             <MenuFlyoutItem Text="400%" Tag="4.0" Click="ZoomPreset_Click" />
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="重置旋转与翻转 (\)" Click="OrientationReset_Click" />
+                            <MenuFlyoutItem x:Name="ZoomResetOrientationMenuItem" Text="重置旋转与翻转" Click="OrientationReset_Click" />
                         </MenuFlyout>
                     </DropDownButton.Flyout>
                 </DropDownButton>

@@ -13,6 +13,7 @@ using Windows.Storage;
 using InkStone.App.Controls;
 using InkStone.App.Models;
 using InkStone.App.Native;
+using InkStone.App.Shortcuts;
 
 namespace InkStone.App.Views;
 
@@ -25,9 +26,11 @@ public sealed partial class StudioView : UserControl
     private const double InspectorSplitterWidth = 6;
 
     private StudioViewModel? _viewModel;
+    private readonly WindowThemeChangeListener _themeListener = new();
     private readonly Dictionary<InkTool, Button> _toolButtons = [];
     private readonly Dictionary<InkTool, Border> _toolIndicators = [];
     private readonly Dictionary<StudioPanelKind, FloatingPanelWindow> _floatingWindows = [];
+    private Button? _referenceButton;
 
     private ColorStudioPanel? _colorPanel;
     private BrushStudioPanel? _brushStudioPanel;
@@ -53,8 +56,12 @@ public sealed partial class StudioView : UserControl
     {
         InitializeComponent();
         BuildToolRail();
+        var colorFlyout = ColorSwatch.CreateColorContextFlyout(() => _viewModel);
+        FgColorSwatchButton.ContextFlyout = colorFlyout;
+        BgColorSwatchButton.ContextFlyout = colorFlyout;
         Canvas.SizeChanged += (_, e) => BottomToolBar.SetCanvasWidth(e.NewSize.Width);
         Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
         ActualThemeChanged += OnActualThemeChanged;
     }
 
@@ -82,6 +89,8 @@ public sealed partial class StudioView : UserControl
         viewModel.StateSynced += SyncUI;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.ViewportMetricsChanged += UpdateViewportReadouts;
+        viewModel.ShortcutsDisplayChanged += OnShortcutsDisplayChanged;
+        viewModel.FocusCanvasRequested += OnFocusCanvasRequested;
         viewModel.PanelDetachRequested += DetachPanel;
         viewModel.PanelDockRequested += DockPanel;
         viewModel.ShowBrushLibraryRequested += ShowBrushLibrary;
@@ -93,6 +102,7 @@ public sealed partial class StudioView : UserControl
             _brushLibraryPanel?.FocusSearch();
         };
 
+        RefreshDynamicShortcuts();
         SyncUI();
         UpdateViewportReadouts();
     }
@@ -134,6 +144,26 @@ public sealed partial class StudioView : UserControl
     {
         InspectorSplitter.CursorShape = InputSystemCursorShape.SizeWestEast;
         InnerRowSplitter.CursorShape = InputSystemCursorShape.SizeNorthSouth;
+        _themeListener.Attach(this, () => DispatcherQueue.TryEnqueue(SyncRailSwatches));
+        RefreshDynamicShortcuts();
+        SyncRailSwatches();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _themeListener.Detach();
+    }
+
+    private void OnShortcutsDisplayChanged()
+    {
+        if (DispatcherQueue.HasThreadAccess) RefreshDynamicShortcuts();
+        else DispatcherQueue.TryEnqueue(RefreshDynamicShortcuts);
+    }
+
+    private void OnFocusCanvasRequested()
+    {
+        if (DispatcherQueue.HasThreadAccess) Canvas.Focus(FocusState.Programmatic);
+        else DispatcherQueue.TryEnqueue(() => Canvas.Focus(FocusState.Programmatic));
     }
 
     private void ToolRailScroll_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -173,6 +203,7 @@ public sealed partial class StudioView : UserControl
             win.UpdateTheme(ActualTheme);
         }
         RefreshToolRailBrushes();
+        SyncRailSwatches();
     }
 
     internal void RefreshToolRailBrushes()
@@ -185,13 +216,60 @@ public sealed partial class StudioView : UserControl
         SyncToolRailSelection();
     }
 
+    private void SyncRailSwatches()
+    {
+        if (_viewModel == null) return;
+        ColorSwatch.SetColor(RailForegroundSwatch, FgColorSwatchButton, _viewModel.ForegroundColor, _viewModel.IsTransparentForeground, isForegroundSlot: true);
+        ColorSwatch.SetColor(RailBackgroundSwatch, BgColorSwatchButton, _viewModel.BackgroundColor, _viewModel.IsTransparentBackground, isForegroundSlot: false);
+    }
+
+    private void RefreshDynamicShortcuts()
+    {
+        foreach (var (tool, btn) in _toolButtons)
+        {
+            if (tool == InkTool.Bucket)
+            {
+                var fillTool = _viewModel?.ActiveFillTool ?? InkTool.Bucket;
+                var action = ShortcutActionMetadata.ActionForTool(fillTool);
+                string cycleHint = _viewModel?.ShortcutDisplayProvider?.GetDisplayString(ShortcutAction.ToolCycleFill) is { Length: > 0 } cycleKey
+                    ? $"右键切换油漆桶/渐变 ({cycleKey})"
+                    : "右键切换油漆桶/渐变";
+                ToolTipService.SetToolTip(btn, ColorSwatch.FormatDynamicTooltip(_viewModel, fillTool.Title(), action, cycleHint));
+            }
+            else if (tool == InkTool.Eraser)
+            {
+                ToolTipService.SetToolTip(btn, ColorSwatch.FormatDynamicTooltip(_viewModel, tool.Title(), ShortcutAction.ToolEraser, "右键打开橡皮笔刷选项"));
+            }
+            else
+            {
+                var action = ShortcutActionMetadata.ActionForTool(tool);
+                ToolTipService.SetToolTip(btn, ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, tool.Title(), action));
+            }
+        }
+
+        if (_referenceButton != null)
+        {
+            ToolTipService.SetToolTip(_referenceButton, ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, "打开参考图窗口", ShortcutAction.PanelReference));
+        }
+
+        ToolTipService.SetToolTip(BgColorSwatchButton, ColorSwatch.FormatDynamicTooltip(_viewModel, "背景色", ShortcutAction.ColorSwap, "点击交换，右键可设透明"));
+        ToolTipService.SetToolTip(FgColorSwatchButton, ColorSwatch.FormatDynamicTooltip(_viewModel, "前景色", ShortcutAction.ColorToggleTransparent, "点击打开颜色面板，右键更多操作"));
+        ToolTipService.SetToolTip(OrientationResetButton, ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, "点击重置画布旋转与翻转", ShortcutAction.ViewResetOrientation));
+        ToolTipService.SetToolTip(FlipHButton, ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, "水平翻转视图", ShortcutAction.ViewFlipHorizontal));
+    }
+
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(StudioViewModel.ActiveLayerStatusText)) UpdateLayerStatusReadout();
         if (e.PropertyName == nameof(StudioViewModel.WandTolerance) && _viewModel?.ActiveTool == InkTool.Wand)
             BottomToolBar.Refresh();
-        if (e.PropertyName == nameof(StudioViewModel.ForegroundColor) && _viewModel != null)
-            ColorSwatch.SetColor(RailForegroundSwatch, FgColorSwatchButton, _viewModel.ForegroundColor);
+        if (e.PropertyName is nameof(StudioViewModel.ForegroundColor)
+            or nameof(StudioViewModel.BackgroundColor)
+            or nameof(StudioViewModel.IsTransparentForeground)
+            or nameof(StudioViewModel.IsTransparentBackground))
+        {
+            SyncRailSwatches();
+        }
     }
 
     private void UpdateLayerStatusReadout()
@@ -315,27 +393,92 @@ public sealed partial class StudioView : UserControl
             var btn = CreateRailButton(CreateToolIcon(glyph));
             btn.Tag = tool;
 
-            string tip = $"{tool.Title()} ({tool.ShortcutKey()})";
             if (tool == InkTool.Bucket)
             {
-                tip += " · 右键切换油漆桶/渐变 (Shift+G)";
                 var flyout = new MenuFlyout();
-                var bucketItem = new MenuFlyoutItem { Text = "油漆桶 (G)", Icon = CreateToolIcon("PATH:Bucket") };
-                bucketItem.Click += (_, _) => _viewModel?.SelectTool(InkTool.Bucket);
-                var gradItem = new MenuFlyoutItem { Text = "渐变 (Shift+G)", Icon = CreateToolIcon("PATH:Gradient") };
-                gradItem.Click += (_, _) => _viewModel?.SelectTool(InkTool.Gradient);
+                var bucketItem = new MenuFlyoutItem { Text = "油漆桶", Icon = CreateToolIcon("PATH:Bucket") };
+                bucketItem.Click += (_, _) =>
+                {
+                    _viewModel?.SelectTool(InkTool.Bucket);
+                    _viewModel?.RequestFocusCanvas();
+                };
+                var gradItem = new MenuFlyoutItem { Text = "渐变", Icon = CreateToolIcon("PATH:Gradient") };
+                gradItem.Click += (_, _) =>
+                {
+                    _viewModel?.SelectTool(InkTool.Gradient);
+                    _viewModel?.RequestFocusCanvas();
+                };
                 flyout.Items.Add(bucketItem);
                 flyout.Items.Add(gradItem);
+                flyout.Opening += (_, _) =>
+                {
+                    var sp = _viewModel?.ShortcutDisplayProvider;
+                    bucketItem.KeyboardAcceleratorTextOverride = sp?.FormatShortcut(ShortcutAction.ToolBucket) ?? string.Empty;
+                    gradItem.KeyboardAcceleratorTextOverride = sp?.FormatShortcut(ShortcutAction.ToolGradient) ?? string.Empty;
+                };
                 btn.ContextFlyout = flyout;
+            }
+            else if (tool == InkTool.Eraser)
+            {
+                var eraserFlyout = new MenuFlyout();
+                var openLibItem = new MenuFlyoutItem
+                {
+                    Text = "打开笔刷库选择橡皮…",
+                    Icon = new FontIcon { Glyph = "\uE8F1" },
+                };
+                openLibItem.Click += (_, _) =>
+                {
+                    if (_viewModel == null) return;
+                    _viewModel.SelectTool(InkTool.Eraser);
+                    _viewModel.RequestShowBrushLibrary();
+                };
+
+                var syncItem = new MenuFlyoutItem
+                {
+                    Text = "同步当前画笔作为橡皮",
+                    Icon = new FontIcon { Glyph = "\uE895" },
+                };
+                syncItem.Click += (_, _) =>
+                {
+                    if (_viewModel == null) return;
+                    _viewModel.SyncEraserToCurrentBrush();
+                    _viewModel.RequestFocusCanvas();
+                };
+
+                var resetEraserItem = new MenuFlyoutItem
+                {
+                    Text = "重置当前橡皮参数",
+                    Icon = new FontIcon { Glyph = "\uE777" },
+                };
+                resetEraserItem.Click += (_, _) =>
+                {
+                    if (_viewModel == null) return;
+                    if (_viewModel.ActiveTool != InkTool.Eraser) _viewModel.SelectTool(InkTool.Eraser);
+                    _viewModel.ResetCurrentBrushPreset();
+                    _viewModel.RequestFocusCanvas();
+                };
+
+                eraserFlyout.Items.Add(openLibItem);
+                eraserFlyout.Items.Add(syncItem);
+                eraserFlyout.Items.Add(new MenuFlyoutSeparator());
+                eraserFlyout.Items.Add(resetEraserItem);
+                eraserFlyout.Opening += (_, _) =>
+                {
+                    var sp = _viewModel?.ShortcutDisplayProvider;
+                    openLibItem.KeyboardAcceleratorTextOverride = sp?.FormatShortcut(ShortcutAction.PanelBrushLibrary) ?? string.Empty;
+                    syncItem.KeyboardAcceleratorTextOverride = sp?.FormatShortcut(ShortcutAction.EraserSyncToCurrentBrush) ?? string.Empty;
+                };
+                btn.ContextFlyout = eraserFlyout;
             }
 
             AutomationProperties.SetAutomationId(btn, $"BtnTool_{tool}");
             AutomationProperties.SetName(btn, tool.Title());
-            ToolTipService.SetToolTip(btn, tip);
+            ToolTipService.SetToolTip(btn, tool.Title());
             btn.Click += (_, _) =>
             {
                 if (_viewModel == null) return;
                 _viewModel.SelectTool(tool == InkTool.Bucket ? _viewModel.ActiveFillTool : tool);
+                _viewModel.RequestFocusCanvas();
             };
 
             host.Children.Add(btn);
@@ -346,13 +489,13 @@ public sealed partial class StudioView : UserControl
             ToolRailStack.Children.Add(host);
         }
 
-        var reference = CreateRailButton(CreateToolIcon(((char)Symbol.Pictures).ToString()));
-        AutomationProperties.SetAutomationId(reference, "BtnReferenceImage");
-        AutomationProperties.SetName(reference, "参考图窗口");
-        ToolTipService.SetToolTip(reference, "打开参考图窗口");
-        reference.Click += (_, _) => ReferenceImageRequested?.Invoke();
+        _referenceButton = CreateRailButton(CreateToolIcon(((char)Symbol.Pictures).ToString()));
+        AutomationProperties.SetAutomationId(_referenceButton, "BtnReferenceImage");
+        AutomationProperties.SetName(_referenceButton, "参考图窗口");
+        ToolTipService.SetToolTip(_referenceButton, "打开参考图窗口");
+        _referenceButton.Click += (_, _) => ReferenceImageRequested?.Invoke();
         var referenceHost = new Grid { Width = 44, Height = 32 };
-        referenceHost.Children.Add(reference);
+        referenceHost.Children.Add(_referenceButton);
         ToolRailStack.Children.Add(referenceHost);
     }
 
@@ -399,6 +542,7 @@ public sealed partial class StudioView : UserControl
                 {
                     btn.Content = CreateToolIcon(desiredSpec);
                     btn.Tag = desiredSpec;
+                    RefreshDynamicShortcuts();
                 }
                 AutomationProperties.SetName(btn, _viewModel.ActiveFillTool.Title());
             }
@@ -409,8 +553,7 @@ public sealed partial class StudioView : UserControl
     {
         if (_viewModel == null) return;
 
-        ColorSwatch.SetColor(RailForegroundSwatch, FgColorSwatchButton, _viewModel.ForegroundColor);
-        ColorSwatch.SetColor(RailBackgroundSwatch, BgColorSwatchButton, _viewModel.BackgroundColor);
+        SyncRailSwatches();
 
         bool visible = _viewModel.IsInspectorVisible;
         InspectorContainer.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
@@ -566,7 +709,7 @@ public sealed partial class StudioView : UserControl
     private void ShowBrushParameters()
     {
         if (_viewModel == null) return;
-        if (_viewModel.ActiveTool != InkTool.Brush) _viewModel.SelectTool(InkTool.Brush);
+        if (!_viewModel.ActiveTool.IsBrushStroke()) _viewModel.SelectTool(InkTool.Brush);
         if (_floatingWindows.TryGetValue(StudioPanelKind.Parameters, out var win))
         {
             win.Activate();
@@ -605,7 +748,11 @@ public sealed partial class StudioView : UserControl
         SyncUI();
     }
 
-    private void BgSwatch_Click(object sender, RoutedEventArgs e) => _viewModel?.SwapColors();
+    private void BgSwatch_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.SwapColors();
+        _viewModel?.RequestFocusCanvas();
+    }
 
     private void UpperSelectorBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
@@ -631,15 +778,39 @@ public sealed partial class StudioView : UserControl
     private void DockLower_Click(object sender, RoutedEventArgs e) => DockPanel(CurrentLowerKind());
 
     // Status bar handlers
-    private void FlipH_Click(object sender, RoutedEventArgs e) => _viewModel?.FlipViewHorizontal();
-    private void OrientationReset_Click(object sender, RoutedEventArgs e) => _viewModel?.ResetViewOrientation();
-    private void ZoomFit_Click(object sender, RoutedEventArgs e) => _viewModel?.FitToWindow();
+    private void FlipH_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.FlipViewHorizontal();
+        _viewModel?.RequestFocusCanvas();
+    }
+
+    private void OrientationReset_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.ResetViewOrientation();
+        _viewModel?.RequestFocusCanvas();
+    }
+
+    private void ZoomFit_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.FitToWindow();
+        _viewModel?.RequestFocusCanvas();
+    }
+
     private void ZoomPreset_Click(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem { Tag: string s } && double.TryParse(s, out double z))
         {
             _viewModel?.SetPixelZoom(z);
+            _viewModel?.RequestFocusCanvas();
         }
+    }
+
+    private void ZoomMenuFlyout_Opening(object sender, object e)
+    {
+        var sp = _viewModel?.ShortcutDisplayProvider;
+        ZoomFitMenuItem.KeyboardAcceleratorTextOverride = sp?.FormatShortcut(ShortcutAction.ViewFit) ?? string.Empty;
+        ZoomActualMenuItem.KeyboardAcceleratorTextOverride = sp?.FormatShortcut(ShortcutAction.ViewActualPixels) ?? string.Empty;
+        ZoomResetOrientationMenuItem.KeyboardAcceleratorTextOverride = sp?.FormatShortcut(ShortcutAction.ViewResetOrientation) ?? string.Empty;
     }
 
     private void WorkspaceRowGrid_SizeChanged(object sender, SizeChangedEventArgs e)

@@ -994,3 +994,285 @@ fn psd_grayscale_and_composite_fallback_and_v2_v3_header_checks() {
         "INKSTONE03 without masks must be rejected"
     );
 }
+
+// ============================================================================
+// Issue #12: Adam7 Interlaced PNG Import & Issue #13: Bounded LZFSE Tile Decode
+// ============================================================================
+
+fn png_crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn png_push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(tag);
+    out.extend_from_slice(payload);
+    let crc = png_crc32(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 32);
+    out.push(0x78);
+    out.push(0x01);
+    let chunks: Vec<&[u8]> = if data.is_empty() {
+        vec![&[][..]]
+    } else {
+        data.chunks(65_535).collect()
+    };
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let bfinal = u8::from(idx + 1 == chunks.len());
+        out.push(bfinal);
+        let len = chunk.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    // Adler-32 checksum
+    let mut s1 = 1u32;
+    let mut s2 = 0u32;
+    for &b in data {
+        s1 = (s1 + u32::from(b)) % 65_521;
+        s2 = (s2 + s1) % 65_521;
+    }
+    out.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+    out
+}
+
+/// Builds a spec-compliant Adam7 interlaced 8-bit PNG (`interlace_method = 1`) for any color type
+/// (`0` Grayscale, `2` RGB, `4` GrayscaleAlpha, `6` RGBA), optionally embedding pHYs & iCCP.
+fn encode_adam7_png(
+    width: u32,
+    height: u32,
+    color_type: u8,
+    bpp: usize,
+    pixels: &[u8],
+    dpi: Option<u32>,
+    icc_desc: Option<&[u8]>,
+) -> Vec<u8> {
+    assert_eq!(pixels.len(), (width as usize) * (height as usize) * bpp);
+    let mut out = Vec::new();
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.push(8); // bit depth
+    ihdr.push(color_type);
+    ihdr.push(0); // compression
+    ihdr.push(0); // filter
+    ihdr.push(1); // Adam7 interlace!
+    png_push_chunk(&mut out, b"IHDR", &ihdr);
+
+    if let Some(dpi_val) = dpi {
+        let ppm = ((f64::from(dpi_val) / 0.0254).round()) as u32;
+        let mut phys = Vec::with_capacity(9);
+        phys.extend_from_slice(&ppm.to_be_bytes());
+        phys.extend_from_slice(&ppm.to_be_bytes());
+        phys.push(1); // Meter
+        png_push_chunk(&mut out, b"pHYs", &phys);
+    }
+
+    if let Some(icc) = icc_desc {
+        let mut iccp = Vec::new();
+        iccp.extend_from_slice(b"Profile\0");
+        iccp.push(0); // deflate compression
+        iccp.extend_from_slice(&zlib_stored(icc));
+        png_push_chunk(&mut out, b"iCCP", &iccp);
+    }
+
+    const PASSES: [(u32, u32, u32, u32); 7] = [
+        (0, 0, 8, 8),
+        (4, 0, 8, 8),
+        (0, 4, 4, 8),
+        (2, 0, 4, 4),
+        (0, 2, 2, 4),
+        (1, 0, 2, 2),
+        (0, 1, 1, 2),
+    ];
+    let mut raw_stream = Vec::new();
+    for (x0, y0, dx, dy) in PASSES {
+        if width <= x0 || height <= y0 {
+            continue;
+        }
+        let mut y = y0;
+        while y < height {
+            raw_stream.push(0); // Filter type 0 (None)
+            let mut x = x0;
+            while x < width {
+                let off = ((y as usize) * (width as usize) + (x as usize)) * bpp;
+                raw_stream.extend_from_slice(&pixels[off..off + bpp]);
+                x += dx;
+            }
+            y += dy;
+        }
+    }
+
+    let idat = zlib_stored(&raw_stream);
+    png_push_chunk(&mut out, b"IDAT", &idat);
+    png_push_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn read_doc_pixel(doc: &PaintingDocument, x: u32, y: u32) -> [u8; 4] {
+    let key = TileKey::new(x / TILE_SIDE, y / TILE_SIDE);
+    let lx = (x % TILE_SIDE) as usize;
+    let ly = (y % TILE_SIDE) as usize;
+    let layer = &doc.layers[&doc.active];
+    match layer.tiles.get(&key) {
+        None => [0, 0, 0, 0],
+        Some(payload) => {
+            let tile = payload.to_vec();
+            let off = (ly * (TILE_SIDE as usize) + lx) * 4;
+            [tile[off], tile[off + 1], tile[off + 2], tile[off + 3]]
+        }
+    }
+}
+
+#[test]
+fn issue_12_adam7_interlaced_png_import_all_color_types_and_metadata() {
+    let dir = TempDir::new().unwrap();
+
+    // 1. Multi-tile (270x265) Adam7 RGBA8 with semi-transparency + DisplayP3 ICC + 300 DPI
+    let (w, h) = (270u32, 265u32);
+    let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let off = ((y as usize) * (w as usize) + (x as usize)) * 4;
+            let r = ((x * 255) / (w - 1)) as u8;
+            let g = ((y * 255) / (h - 1)) as u8;
+            let b = ((x + y) % 256) as u8;
+            let a = if x < 10 && y < 10 { 128 } else { 255 };
+            rgba[off..off + 4].copy_from_slice(&[r, g, b, a]);
+        }
+    }
+    let rgba_path = dir.path().join("adam7_rgba_p3.png");
+    fs::write(
+        &rgba_path,
+        encode_adam7_png(w, h, 6, 4, &rgba, Some(300), Some(b"Display P3 profile")),
+    )
+    .unwrap();
+    let doc = import_image(&rgba_path).unwrap();
+    assert_eq!((doc.width, doc.height), (w, h));
+    assert_eq!(doc.dpi, 300);
+    assert_eq!(doc.color_space, CanvasColorSpace::DisplayP3);
+    // Check semi-transparent premultiplication at (5, 5)
+    let p_semi = read_doc_pixel(&doc, 5, 5);
+    let exp_r = ((u32::from(rgba[(5 * w as usize + 5) * 4]) * 128 + 127) / 255) as u8;
+    assert_eq!(p_semi[0], exp_r);
+    assert_eq!(p_semi[3], 128);
+    // Check second tile corner (269, 264)
+    let p_far = read_doc_pixel(&doc, 269, 264);
+    assert_eq!(p_far, [255, 255, ((269 + 264) % 256) as u8, 255]);
+
+    // 2. Adam7 RGB8 (37x29)
+    let (rw, rh) = (37u32, 29u32);
+    let mut rgb = vec![0u8; (rw as usize) * (rh as usize) * 3];
+    for y in 0..rh {
+        for x in 0..rw {
+            let off = ((y as usize) * (rw as usize) + (x as usize)) * 3;
+            rgb[off..off + 3].copy_from_slice(&[(x * 6) as u8, (y * 8) as u8, 177]);
+        }
+    }
+    let rgb_path = dir.path().join("adam7_rgb.png");
+    fs::write(&rgb_path, encode_adam7_png(rw, rh, 2, 3, &rgb, None, None)).unwrap();
+    let rgb_doc = import_image(&rgb_path).unwrap();
+    assert_eq!((rgb_doc.width, rgb_doc.height), (rw, rh));
+    assert_eq!(read_doc_pixel(&rgb_doc, 13, 17), [78, 136, 177, 255]);
+
+    // 3. Adam7 Grayscale8 (31x23)
+    let (gw, gh) = (31u32, 23u32);
+    let mut gray = vec![0u8; (gw as usize) * (gh as usize)];
+    for y in 0..gh {
+        for x in 0..gw {
+            gray[(y as usize) * (gw as usize) + (x as usize)] = ((x * 5 + y * 3) % 256) as u8;
+        }
+    }
+    let gray_path = dir.path().join("adam7_gray.png");
+    fs::write(&gray_path, encode_adam7_png(gw, gh, 0, 1, &gray, None, None)).unwrap();
+    let gray_doc = import_image(&gray_path).unwrap();
+    assert_eq!((gray_doc.width, gray_doc.height), (gw, gh));
+    assert_eq!(read_doc_pixel(&gray_doc, 11, 7), [76, 76, 76, 255]);
+
+    // 4. Adam7 GrayscaleAlpha8 (29x19)
+    let (gaw, gah) = (29u32, 19u32);
+    let mut ga = vec![0u8; (gaw as usize) * (gah as usize) * 2];
+    for y in 0..gah {
+        for x in 0..gaw {
+            let off = ((y as usize) * (gaw as usize) + (x as usize)) * 2;
+            ga[off] = 200;
+            ga[off + 1] = if x % 2 == 0 { 128 } else { 255 };
+        }
+    }
+    let ga_path = dir.path().join("adam7_ga.png");
+    fs::write(&ga_path, encode_adam7_png(gaw, gah, 4, 2, &ga, None, None)).unwrap();
+    let ga_doc = import_image(&ga_path).unwrap();
+    assert_eq!((ga_doc.width, ga_doc.height), (gaw, gah));
+    // Straight (200, 128) -> premul (100, 100, 100, 128)
+    assert_eq!(read_doc_pixel(&ga_doc, 4, 3), [100, 100, 100, 128]);
+    assert_eq!(read_doc_pixel(&ga_doc, 5, 3), [200, 200, 200, 255]);
+}
+
+#[test]
+fn issue_13_bounded_lzfse_rejects_decompression_bomb_and_truncated_tile() {
+    use lzfse_rust::LzfseEncoder;
+
+    let build_v2_with_tile_payload = |encoded_tile: &[u8]| -> Vec<u8> {
+        let layer_id = "11111111-1111-4111-8111-111111111111";
+        let manifest = format!(
+            r#"{{"width":256,"height":256,"roots":["{layer_id}"],"active":"{layer_id}","layers":[{{"id":"{layer_id}","name":"Bomb","kind":"paint","visible":true,"alphaLock":false,"clipped":false,"opacity":1.0,"blend":0,"children":[]}}],"colorSpace":"sRGB","dpi":300}}"#
+        );
+        let mut buf = Vec::new();
+        buf.extend_from_slice(MAGIC_V2);
+        buf.extend_from_slice(&(manifest.len() as u32).to_le_bytes());
+        buf.extend_from_slice(manifest.as_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes()); // 1 tile record
+        buf.extend_from_slice(&0u32.to_le_bytes()); // plane 0
+        buf.extend_from_slice(&0u32.to_le_bytes()); // x = 0
+        buf.extend_from_slice(&0u32.to_le_bytes()); // y = 0
+        buf.extend_from_slice(&(encoded_tile.len() as u32).to_le_bytes()); // code = compressed len
+        buf.extend_from_slice(&[0u8; 32]); // placeholder digest (bomb must fail BEFORE digest check)
+        buf.extend_from_slice(encoded_tile);
+        buf
+    };
+
+    // 1. Decompression bomb: 4 MiB of zeros compresses into a tiny LZFSE payload (< TILE_BYTES).
+    let bomb_raw = vec![0u8; 4 * 1024 * 1024];
+    let mut enc = LzfseEncoder::default();
+    let mut bomb_compressed = Vec::new();
+    enc.encode_bytes(&bomb_raw, &mut bomb_compressed).unwrap();
+    assert!(
+        bomb_compressed.len() < TILE_BYTES,
+        "LZFSE bomb payload must look small in header (got {} B)",
+        bomb_compressed.len()
+    );
+    let bomb_file = build_v2_with_tile_payload(&bomb_compressed);
+
+    let start = std::time::Instant::now();
+    let res = read_inkstone_bytes(&bomb_file);
+    let elapsed = start.elapsed();
+    assert!(res.is_err(), "4 MiB LZFSE tile bomb must be rejected");
+    assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "Bounded LZFSE reject took too long: {elapsed:?}"
+    );
+
+    // 2. Under-sized decoded tile (1024 bytes != TILE_BYTES) must also be rejected cleanly.
+    let short_raw = vec![42u8; 1024];
+    let mut short_compressed = Vec::new();
+    enc.encode_bytes(&short_raw, &mut short_compressed).unwrap();
+    let short_file = build_v2_with_tile_payload(&short_compressed);
+    assert!(
+        read_inkstone_bytes(&short_file).is_err(),
+        "Under-length LZFSE tile must be rejected"
+    );
+}

@@ -69,85 +69,124 @@ pub fn from_io_layer_kind(k: IoLayerKind) -> LayerKind {
     }
 }
 
+/// Captures a GPU-backed `Painting` snapshot into a pure-CPU `PaintingDocument`
+/// with texture-identity deduplication and chunked batched GPU readback.
+///
+/// Safe to execute off the interactive engine lock on a cloned CoW `Painting`.
+pub fn painting_to_io_document<G: GpuBackend>(
+    gpu: &G,
+    painting: &Painting<G::Texture>,
+) -> InkResult<PaintingDocument> {
+    // Pass 1: deduplicate every unique tile texture referenced across paint layers & masks.
+    let mut unique_ids: HashMap<u64, usize> = HashMap::new();
+    let mut unique_textures: Vec<G::Texture> = Vec::new();
+    let mut register_tile = |tex: &G::Texture| {
+        let tid = gpu.texture_id(tex);
+        if let std::collections::hash_map::Entry::Vacant(e) = unique_ids.entry(tid) {
+            e.insert(unique_textures.len());
+            unique_textures.push(tex.clone());
+        }
+    };
+
+    for layer in painting.layers.values() {
+        for (&key, tex) in &layer.tiles {
+            if key.x >= 0 && key.y >= 0 {
+                register_tile(tex);
+            }
+        }
+        if let Some(mask) = &layer.layer_mask {
+            for (&key, tex) in &mask.tiles {
+                if key.x >= 0 && key.y >= 0 {
+                    register_tile(tex);
+                }
+            }
+        }
+    }
+
+    // Pass 2: batched chunked GPU readback (32 tiles per fence on D3D12, releasing queue lock between chunks).
+    let raw_tiles = gpu.readback_tiles_rgba8(&unique_textures)?;
+    let mut payloads: Vec<Option<TilePayload>> = Vec::with_capacity(raw_tiles.len());
+    for raw in raw_tiles {
+        payloads.push(TilePayload::from_tile_vec(raw)?);
+    }
+
+    let lookup = |tex: &G::Texture| -> Option<TilePayload> {
+        let tid = gpu.texture_id(tex);
+        unique_ids
+            .get(&tid)
+            .and_then(|&idx| payloads[idx].clone())
+    };
+
+    // Pass 3: assemble pure-CPU `PaintingDocument`.
+    let mut layers: HashMap<Uuid, LayerData> = HashMap::with_capacity(painting.layers.len());
+    for (&id, layer) in &painting.layers {
+        let io_info = IoLayerInfo {
+            id: layer.info.id,
+            name: layer.info.name.clone(),
+            kind: to_io_layer_kind(layer.info.kind),
+            visible: layer.info.visible,
+            alpha_lock: layer.info.alpha_lock,
+            clipped: layer.info.clipped,
+            opacity: layer.info.opacity,
+            blend: to_io_blend(layer.info.blend),
+            children: layer.info.children.clone(),
+        };
+        let mut tiles = HashMap::new();
+        for (&key, tex) in &layer.tiles {
+            if key.x < 0 || key.y < 0 {
+                continue;
+            }
+            if let Some(payload) = lookup(tex) {
+                tiles.insert(IoTileKey::new(key.x as u32, key.y as u32), payload);
+            }
+        }
+        let layer_mask = match &layer.layer_mask {
+            Some(mask) => {
+                let mut mtiles = HashMap::new();
+                for (&key, tex) in &mask.tiles {
+                    if key.x < 0 || key.y < 0 {
+                        continue;
+                    }
+                    if let Some(payload) = lookup(tex) {
+                        mtiles.insert(IoTileKey::new(key.x as u32, key.y as u32), payload);
+                    }
+                }
+                Some(LayerMaskData {
+                    background: mask.background,
+                    enabled: mask.enabled,
+                    tiles: mtiles,
+                })
+            }
+            None => None,
+        };
+        layers.insert(
+            id,
+            LayerData {
+                info: io_info,
+                tiles,
+                layer_mask,
+            },
+        );
+    }
+
+    let doc = PaintingDocument {
+        width: painting.width as u32,
+        height: painting.height as u32,
+        roots: painting.roots.clone(),
+        layers,
+        active: painting.active,
+        color_space: to_io_color_space(painting.color_space),
+        dpi: painting.dpi,
+    };
+    doc.validate()?;
+    Ok(doc)
+}
+
 impl<G: GpuBackend> Engine<G> {
     /// Captures the current GPU-backed document into a pure-CPU `PaintingDocument`
-    /// with texture-identity deduplication for fast `.inkstone` saving.
+    /// with texture-identity deduplication and batched GPU readback.
     pub fn to_io_document(&self) -> InkResult<PaintingDocument> {
-        self.gpu.sync()?;
-        let mut tex_cache: HashMap<u64, Option<TilePayload>> = HashMap::new();
-        let mut convert_tile = |tex: &G::Texture| -> InkResult<Option<TilePayload>> {
-            let tid = self.gpu.texture_id(tex);
-            if let Some(cached) = tex_cache.get(&tid) {
-                return Ok(cached.clone());
-            }
-            let raw = self.gpu.readback_tile_rgba8(tex)?;
-            let payload = TilePayload::from_tile_vec(raw)?;
-            tex_cache.insert(tid, payload.clone());
-            Ok(payload)
-        };
-
-        let mut layers: HashMap<Uuid, LayerData> = HashMap::with_capacity(self.doc.layers.len());
-        for (&id, layer) in &self.doc.layers {
-            let io_info = IoLayerInfo {
-                id: layer.info.id,
-                name: layer.info.name.clone(),
-                kind: to_io_layer_kind(layer.info.kind),
-                visible: layer.info.visible,
-                alpha_lock: layer.info.alpha_lock,
-                clipped: layer.info.clipped,
-                opacity: layer.info.opacity,
-                blend: to_io_blend(layer.info.blend),
-                children: layer.info.children.clone(),
-            };
-            let mut tiles = HashMap::new();
-            for (&key, tex) in &layer.tiles {
-                if key.x < 0 || key.y < 0 {
-                    continue;
-                }
-                if let Some(payload) = convert_tile(tex)? {
-                    tiles.insert(IoTileKey::new(key.x as u32, key.y as u32), payload);
-                }
-            }
-            let layer_mask = match &layer.layer_mask {
-                Some(mask) => {
-                    let mut mtiles = HashMap::new();
-                    for (&key, tex) in &mask.tiles {
-                        if key.x < 0 || key.y < 0 {
-                            continue;
-                        }
-                        if let Some(payload) = convert_tile(tex)? {
-                            mtiles.insert(IoTileKey::new(key.x as u32, key.y as u32), payload);
-                        }
-                    }
-                    Some(LayerMaskData {
-                        background: mask.background,
-                        enabled: mask.enabled,
-                        tiles: mtiles,
-                    })
-                }
-                None => None,
-            };
-            layers.insert(
-                id,
-                LayerData {
-                    info: io_info,
-                    tiles,
-                    layer_mask,
-                },
-            );
-        }
-
-        let doc = PaintingDocument {
-            width: self.doc.width as u32,
-            height: self.doc.height as u32,
-            roots: self.doc.roots.clone(),
-            layers,
-            active: self.doc.active,
-            color_space: to_io_color_space(self.doc.color_space),
-            dpi: self.doc.dpi,
-        };
-        doc.validate()?;
-        Ok(doc)
+        painting_to_io_document(self.gpu.as_ref(), &self.doc)
     }
 
     /// Uploads a pure-CPU `PaintingDocument` onto the GPU with solid-tile & Arc dedup.
@@ -307,14 +346,20 @@ impl<G: GpuBackend> Engine<G> {
         let dpi = self.doc.dpi;
         let cs = to_io_color_space(self.doc.color_space);
 
-        // Render via banded GPU composite into export_banded (zero full-canvas GPU stall).
-        let merged = self.read_merged_pixels()?;
-        let row_bytes = (w as usize) * 4;
+        // Stream tile-aligned 256-row bands straight from GPU into `export_banded`,
+        // avoiding any full-canvas `width * height * 4` RAM allocation.
+        let background = self.read_merged_background()?;
+        let mut work_tiles = Vec::new();
+        let tile_side = TILE_SIDE as u32;
         export_banded(path, w, h, dpi, cs, format, jpeg_quality, |y_start, bh, dst| {
-            let start = (y_start as usize) * row_bytes;
-            let len = (bh as usize) * row_bytes;
-            dst.copy_from_slice(&merged[start..start + len]);
-            Ok(())
+            let expected_h = (h - y_start).min(tile_side);
+            if y_start % tile_side != 0 || bh != expected_h {
+                return Err(IoError::InvalidArg(format!(
+                    "导出条带未按 256px 瓦片边界对齐 (y={y_start}, bh={bh}, expected={expected_h})"
+                )));
+            }
+            self.read_merged_row((y_start / tile_side) as i32, dst, background, &mut work_tiles)
+                .map_err(|e| IoError::Io(std::io::Error::other(e.to_string())))
         })?;
         Ok(())
     }

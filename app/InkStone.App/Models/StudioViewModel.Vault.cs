@@ -63,8 +63,11 @@ public sealed partial class StudioViewModel
         finally { GalleryOperationPending = false; }
     }
 
-    public Task<bool> OpenGalleryProjectAsync(Guid id) =>
-        WithProjectAsync(id, "打开这幅上锁的作品", OpenGalleryProject);
+    public async Task<bool> OpenGalleryProjectAsync(Guid id)
+    {
+        if (!await SaveDocumentSilentAsync()) return false;
+        return await WithProjectAsync(id, "打开这幅上锁的作品", OpenGalleryProject);
+    }
 
     public Task<bool> DuplicateGalleryProjectAsync(Guid id) =>
         WithProjectAsync(id, "复制这幅上锁的作品", _ => RefreshAfter(Session.DuplicateLibraryProject(id) != Guid.Empty));

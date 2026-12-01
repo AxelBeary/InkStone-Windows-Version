@@ -8,8 +8,10 @@ mod prediction;
 pub mod transform;
 pub mod liquify;
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use self::background_undo::BackgroundUndo;
@@ -24,8 +26,8 @@ use crate::gpu_backend::{GpuBackend, GpuFormat, PresentFrameDesc, SelectionOverl
 use crate::selection::PixelMask;
 use crate::types::{
     clamp_f32, tile_keys_in_rect, Blend, BrushProfile, BrushSettings, CanvasColorSpace, Dab,
-    EraserSettings, LayerKind, PaintGpu, PointF, RectF, RegionGpu, Sample, TileKey, Tool, Viewport,
-    WillowMode, MAX_CANVAS_SIDE, TILE_BYTES, TILE_SIDE,
+    EraserSettings, EyedropperSampleSource, LayerKind, PaintGpu, PointF, RectF, RegionGpu, Sample,
+    TileKey, Tool, Viewport, WillowMode, MAX_CANVAS_SIDE, TILE_BYTES, TILE_SIDE,
 };
 use crate::undo::{
     HistoryContents, HistoryEntry, Snapshot, UndoArchive, UndoArchiveStore, HOT_UNDO_BUDGET_BYTES,
@@ -39,6 +41,7 @@ pub struct StrokeState<T: Clone> {
     pub before: Snapshot<T>,
     pub settings: BrushSettings,
     pub tool: Tool,
+    pub is_erasing: bool,
     pub id: Uuid,
     pub on_mask: bool,
     pub profile: BrushProfile,
@@ -56,12 +59,14 @@ impl<T: Clone> StrokeState<T> {
         mask: Option<PixelMask<T>>,
         settings: BrushSettings,
         tool: Tool,
+        erasing: Option<bool>,
         grain_seed: Option<u32>,
     ) -> Self {
         let id = doc.active;
         let on_mask = doc.editing_mask();
+        let is_erasing = erasing.unwrap_or(tool == Tool::Eraser);
         let profile = settings.stroke_profile(tool);
-        let uses_texture = (tool == Tool::Brush
+        let uses_texture = (tool.is_brush_stroke()
             && matches!(
                 profile.tip_shape,
                 crate::types::BrushTipShape::Grain | crate::types::BrushTipShape::Bristle
@@ -80,6 +85,7 @@ impl<T: Clone> StrokeState<T> {
             before: Snapshot { doc, mask },
             settings,
             tool,
+            is_erasing,
             id,
             on_mask,
             profile,
@@ -107,7 +113,7 @@ struct TexturePhase {
 
 impl TexturePhase {
     fn apply(&mut self, dabs: &mut [Dab], tool: Tool, tip: crate::types::BrushTipShape, seed: Option<u32>) {
-        if tool != Tool::Brush {
+        if !tool.is_brush_stroke() {
             return;
         }
         let Some(grain_seed) = seed else {
@@ -141,6 +147,41 @@ struct OpacityBackdrop<T: Clone> {
     below: Vec<Uuid>,
     above: Vec<Uuid>,
     tiles: HashMap<TileKey, T>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SampleCacheKey {
+    epoch: u64,
+    revision: u64,
+    active: Uuid,
+    editing_mask: bool,
+    source: EyedropperSampleSource,
+    sample_mask_if_editing: bool,
+    ix: i32,
+    iy: i32,
+    fingerprint: u64,
+}
+
+struct GroupSampleTile<T> {
+    epoch: u64,
+    revision: u64,
+    group_id: Uuid,
+    key: TileKey,
+    fingerprint: u64,
+    tile: T,
+}
+
+#[inline]
+fn unpremultiplied_color(px: [u8; 4]) -> Option<InkColor> {
+    if px[3] == 0 {
+        return None;
+    }
+    let a = px[3] as f32;
+    Some(InkColor::new(
+        clamp_f32((px[0] as f32) / a, 0.0, 1.0),
+        clamp_f32((px[1] as f32) / a, 0.0, 1.0),
+        clamp_f32((px[2] as f32) / a, 0.0, 1.0),
+    ))
 }
 
 pub struct DocumentSummary {
@@ -181,6 +222,7 @@ pub struct Engine<G: GpuBackend> {
     pub background: InkColor,
     pub viewport: Viewport,
     canvas_dirty: Arc<AtomicBool>,
+    content_epoch: AtomicU64,
     notifications: VecDeque<String>,
     pub past: Vec<HistoryEntry<G::Texture>>,
     pub future: Vec<HistoryEntry<G::Texture>>,
@@ -204,6 +246,8 @@ pub struct Engine<G: GpuBackend> {
     smudge_filter_textures: Vec<G::Texture>,
     pub(crate) transform_preview: HashMap<TileKey, G::Texture>,
     pub(crate) stale_preview: HashSet<TileKey>,
+    sample_cache: Option<(SampleCacheKey, Option<InkColor>)>,
+    group_sample_tile: Option<GroupSampleTile<G::Texture>>,
     next_revision: u64,
 }
 
@@ -233,7 +277,12 @@ impl<G: GpuBackend> Engine<G> {
             color_space,
             dpi.max(1),
         );
+        Ok(Self::from_painting(gpu, doc))
+    }
+
+    pub(crate) fn from_painting(gpu: Arc<G>, doc: Painting<G::Texture>) -> Self {
         let saved_revision = doc.revision;
+        let next_revision = doc.revision.saturating_add(1).max(2);
         let settings = BrushSettings::default();
         let foreground = settings.color;
         let mut engine = Self {
@@ -256,6 +305,7 @@ impl<G: GpuBackend> Engine<G> {
             background: InkColor::WHITE,
             viewport: Viewport::default(),
             canvas_dirty: Arc::new(AtomicBool::new(true)),
+            content_epoch: AtomicU64::new(1),
             notifications: VecDeque::new(),
             past: Vec::new(),
             future: Vec::new(),
@@ -279,10 +329,23 @@ impl<G: GpuBackend> Engine<G> {
             smudge_filter_textures: Vec::new(),
             transform_preview: HashMap::new(),
             stale_preview: HashSet::new(),
-            next_revision: 2,
+            sample_cache: None,
+            group_sample_tile: None,
+            next_revision,
         };
         engine.invalidate();
-        Ok(engine)
+        engine
+    }
+
+    /// Renders a cover thumbnail (`max_side` longest edge) from an immutable CoW `Painting`
+    /// snapshot without locking or mutating the live interactive `Engine`.
+    pub fn render_painting_preview(
+        gpu: Arc<G>,
+        doc: Painting<G::Texture>,
+        max_side: u32,
+    ) -> InkResult<(Vec<u8>, u32, u32)> {
+        let mut temp = Self::from_painting(gpu, doc);
+        temp.document_preview(max_side)
     }
 
     pub(crate) fn push_message(&mut self, msg: impl Into<String>) {
@@ -295,6 +358,7 @@ impl<G: GpuBackend> Engine<G> {
 
     #[inline]
     pub fn mark_canvas_dirty(&self) {
+        self.content_epoch.fetch_add(1, Ordering::Relaxed);
         self.canvas_dirty.store(true, Ordering::Release);
     }
 
@@ -329,6 +393,13 @@ impl<G: GpuBackend> Engine<G> {
 
     pub fn mark_saved(&mut self) {
         self.saved_revision = self.doc.revision;
+    }
+
+    /// Marks `revision` as persisted only if no newer edits have committed since capture.
+    pub fn mark_saved_revision(&mut self, revision: u64) {
+        if self.doc.revision == revision {
+            self.saved_revision = revision;
+        }
     }
 
     pub fn doc_summary(&self) -> DocumentSummary {
@@ -376,6 +447,8 @@ impl<G: GpuBackend> Engine<G> {
         self.ground = None;
         self.transform_preview.clear();
         self.stale_preview.clear();
+        self.sample_cache = None;
+        self.group_sample_tile = None;
         if let Some(f) = &self.floating {
             self.dirty.extend(f.affected_keys.iter().copied());
         }
@@ -426,6 +499,8 @@ impl<G: GpuBackend> Engine<G> {
         self.smudge_scratch = None;
         self.smudge_filter_textures.clear();
         self.transform_preview.clear();
+        self.sample_cache = None;
+        self.group_sample_tile = None;
         self.last_cache_viewport = None;
     }
 
@@ -723,6 +798,16 @@ impl<G: GpuBackend> Engine<G> {
         tool: Tool,
         grain_seed: Option<u32>,
     ) -> InkResult<bool> {
+        self.begin_stroke_ex(settings, tool, None, grain_seed)
+    }
+
+    pub fn begin_stroke_ex(
+        &mut self,
+        settings: BrushSettings,
+        tool: Tool,
+        erasing: Option<bool>,
+        grain_seed: Option<u32>,
+    ) -> InkResult<bool> {
         self.opacity_backdrop = None;
         if self.floating.is_some() || self.is_liquifying() {
             return Ok(false);
@@ -737,13 +822,14 @@ impl<G: GpuBackend> Engine<G> {
             self.push_message("请选择可见的绘画图层");
             return Ok(false);
         }
-        if !self.doc.editing_mask() && layer.info.alpha_lock && tool == Tool::Eraser {
+        let is_erasing = erasing.unwrap_or(tool == Tool::Eraser);
+        if !self.doc.editing_mask() && layer.info.alpha_lock && is_erasing {
             self.push_message("图层已锁定透明像素");
             return Ok(false);
         }
         let mut ink = settings;
         if self.doc.editing_mask() {
-            ink.color = if tool == Tool::Eraser {
+            ink.color = if is_erasing {
                 InkColor::BLACK
             } else {
                 ink.color.grayscale()
@@ -760,9 +846,45 @@ impl<G: GpuBackend> Engine<G> {
             self.mask.clone(),
             ink,
             tool,
+            Some(is_erasing),
             grain_seed,
         ));
         Ok(true)
+    }
+
+    /// Unified v1.2.0 stroke entry point: when `settings_override` is `None`, uses
+    /// `self.settings` verbatim (with `self.foreground`) for both `.brush` and `.eraser`
+    /// without invoking legacy `self.eraser.applying_to`. When `Some(override_s)` is passed
+    /// (e.g. stylus pen-tail eraser), executes without mutating `self.settings`.
+    pub fn begin_stroke_with_options(
+        &mut self,
+        tool: Tool,
+        settings_override: Option<BrushSettings>,
+        erasing: bool,
+        grain_seed: u32,
+    ) -> InkResult<bool> {
+        if tool == Tool::Liquify {
+            return Ok(false);
+        }
+        let settings = match settings_override {
+            Some(s) => s,
+            None => {
+                let mut s = self.settings.clone();
+                s.color = self.foreground;
+                s
+            }
+        };
+        let is_erasing = if tool == Tool::Smudge {
+            false
+        } else {
+            erasing || tool == Tool::Eraser
+        };
+        let seed = if grain_seed == 0 {
+            None
+        } else {
+            Some(grain_seed)
+        };
+        self.begin_stroke_ex(settings, tool, Some(is_erasing), seed)
     }
 
     pub fn begin_stroke_with_current(&mut self, tool: Tool, grain_seed: u32) -> InkResult<bool> {
@@ -779,14 +901,18 @@ impl<G: GpuBackend> Engine<G> {
         } else {
             Some(grain_seed)
         };
-        self.begin_stroke(settings, tool, seed)
+        self.begin_stroke_ex(settings, tool, Some(tool == Tool::Eraser), seed)
     }
 
     pub fn push_samples(&mut self, samples: &[Sample]) -> InkResult<()> {
         if self.stroke.is_none() || samples.is_empty() {
             return Ok(());
         }
-        if self.stroke.as_ref().is_some_and(|s| s.tool == Tool::Brush && s.profile.prediction_ms > 0) {
+        if self
+            .stroke
+            .as_ref()
+            .is_some_and(|s| s.tool.is_brush_stroke() && s.profile.prediction_ms > 0)
+        {
             // Expire on a pause even when the pointer sends no further packets.
             self.prediction_deadline = Some(Instant::now() + Duration::from_millis(40));
             self.mark_canvas_dirty();
@@ -840,7 +966,12 @@ impl<G: GpuBackend> Engine<G> {
             if let Some(layer) = self.doc.layers.get_mut(&s.id) {
                 layer.content_id = Uuid::new_v4();
             }
-            let label = format!("{}{}", if s.on_mask { "蒙版" } else { "" }, s.tool.title());
+            let action = if s.is_erasing && s.tool == Tool::Brush {
+                "透明色擦除"
+            } else {
+                s.tool.title()
+            };
+            let label = format!("{}{}", if s.on_mask { "蒙版" } else { "" }, action);
             let cost = s.touched.len() * TILE_BYTES;
             self.record(s.before, &label, cost, true)?;
         }
@@ -1221,7 +1352,7 @@ impl<G: GpuBackend> Engine<G> {
                         continue;
                     }
                 }
-            } else if (lock || s.tool == Tool::Eraser) && old.is_none() {
+            } else if (lock || s.is_erasing) && old.is_none() {
                 continue;
             }
 
@@ -1237,7 +1368,12 @@ impl<G: GpuBackend> Engine<G> {
                     let coverage = match s.coverage.entry(key) {
                         Entry::Occupied(entry) => entry.into_mut(),
                         Entry::Vacant(entry) => {
-                            let cov = self.gpu.alloc_texture(TILE_SIDE as u32, TILE_SIDE as u32, GpuFormat::R16Float, false)?;
+                            let cov = self.gpu.alloc_texture(
+                                TILE_SIDE as u32,
+                                TILE_SIDE as u32,
+                                self.gpu.coverage_format(),
+                                false,
+                            )?;
                             self.gpu.fill_tex(batch, &cov, [0.0; 4]);
                             entry.insert(cov)
                         }
@@ -1255,9 +1391,12 @@ impl<G: GpuBackend> Engine<G> {
             let area = RegionGpu::new(r, key, scratch_origin);
             let grain = s.profile.grain;
             let pressure_opacity =
-                matches!(s.tool, Tool::Brush | Tool::Eraser) && s.profile.pressure_opacity_enabled;
-            let flags = PaintGpu::flags(lock, !s.on_mask && s.tool == Tool::Eraser, s.settings.pigment)
-                | if pressure_opacity { 8 } else { 0 };
+                s.tool.is_brush_stroke() && s.profile.pressure_opacity_enabled;
+            let flags = PaintGpu::flags(
+                lock,
+                !s.on_mask && s.is_erasing,
+                !s.is_erasing && s.settings.pigment,
+            ) | if pressure_opacity { 8 } else { 0 };
             let params = PaintGpu {
                 color: if is_smudge {
                     scratch_extent
@@ -2122,15 +2261,14 @@ impl<G: GpuBackend> Engine<G> {
     // Full / Banded Merged Pixel Readback & Eyedropper Sampling
     // -------------------------------------------------------------------------
 
-    fn read_merged_background(&mut self) -> InkResult<[u8; 4]> {
+    pub(crate) fn read_merged_background(&mut self) -> InkResult<[u8; 4]> {
         let mut batch = self.gpu.begin_batch()?;
         self.update_ground(&mut batch)?;
-        self.gpu.submit_and_wait(batch)?;
-        let g = self.ground.as_ref().unwrap();
-        self.gpu.readback_pixel_rgba8(g, 0, 0)
+        let g = self.ground.as_ref().unwrap().clone();
+        self.gpu.submit_and_readback_pixel_rgba8(batch, &g, 0, 0)
     }
 
-    fn read_merged_row(
+    pub(crate) fn read_merged_row(
         &mut self,
         tile_y: i32,
         band: &mut [u8],
@@ -2144,27 +2282,27 @@ impl<G: GpuBackend> Engine<G> {
         let doc_h = self.doc.height;
         let columns = (doc_w + TILE_SIDE - 1) / TILE_SIDE;
         let row_bytes = (doc_w as usize) * 4;
+        let tile_stride = (TILE_SIDE as usize) * 4;
+        let h = (doc_h - tile_y * TILE_SIDE).min(TILE_SIDE) as usize;
 
         let mut start = 0;
         while start < columns {
-            let end = (start + 8).min(columns);
+            let end = (start + 32).min(columns);
             let mut batch: Option<G::Batch> = None;
-            let mut pending: Vec<(i32, G::Texture)> = Vec::new();
+            let mut to_read: Vec<(i32, G::Texture)> = Vec::new();
+            let mut composed_cached_keys: Vec<TileKey> = Vec::new();
             let mut work_index = 0usize;
 
             for x in start..end {
                 let key = TileKey::new(x, tile_y);
                 if !self.dirty.contains(&key) {
                     if let Some(cached) = self.cache.get(&key) {
-                        let w = (doc_w - x * TILE_SIDE).min(TILE_SIDE) as u32;
-                        let h = (doc_h - tile_y * TILE_SIDE).min(TILE_SIDE) as u32;
-                        let off = (x * TILE_SIDE * 4) as usize;
-                        self.gpu
-                            .readback_rgba8(cached, 0, 0, w, h, &mut band[off..], row_bytes)?;
+                        to_read.push((x, cached.clone()));
                     }
                     continue;
                 }
-                let tile = if self.cache.contains_key(&key) {
+                let is_cached = self.cache.contains_key(&key);
+                let tile = if is_cached {
                     self.writable_cached_tile(key)?
                 } else {
                     if work_index == work_tiles.len() {
@@ -2178,19 +2316,31 @@ impl<G: GpuBackend> Engine<G> {
                     batch = Some(self.gpu.begin_batch()?);
                 }
                 self.compose_tile(key, &tile, batch.as_mut().unwrap())?;
-                pending.push((x, tile));
+                to_read.push((x, tile));
+                if is_cached {
+                    composed_cached_keys.push(key);
+                }
             }
             if let Some(b) = batch {
-                self.gpu.submit_and_wait(b)?;
-                for (x, tile) in pending {
-                    let w = (doc_w - x * TILE_SIDE).min(TILE_SIDE) as u32;
-                    let h = (doc_h - tile_y * TILE_SIDE).min(TILE_SIDE) as u32;
-                    let off = (x * TILE_SIDE * 4) as usize;
-                    self.gpu
-                        .readback_rgba8(&tile, 0, 0, w, h, &mut band[off..], row_bytes)?;
-                    let key = TileKey::new(x, tile_y);
-                    if self.cache.contains_key(&key) {
-                        self.dirty.remove(&key);
+                // Submit compositing on the same GPU queue; the subsequent batched readback
+                // executes strictly after it with COPY_SOURCE barriers and waits on one fence.
+                self.gpu.submit_batch(b)?;
+                for key in composed_cached_keys {
+                    self.dirty.remove(&key);
+                }
+            }
+            if !to_read.is_empty() {
+                let textures: Vec<G::Texture> = to_read.iter().map(|(_, t)| t.clone()).collect();
+                let raw_tiles = self.gpu.readback_tiles_rgba8(&textures)?;
+                for ((x, _), raw) in to_read.iter().zip(raw_tiles.iter()) {
+                    let w = (doc_w - *x * TILE_SIDE).min(TILE_SIDE) as usize;
+                    let copy_bytes = w * 4;
+                    let col_off = (*x * TILE_SIDE * 4) as usize;
+                    for row in 0..h {
+                        let src_off = row * tile_stride;
+                        let dst_off = row * row_bytes + col_off;
+                        band[dst_off..dst_off + copy_bytes]
+                            .copy_from_slice(&raw[src_off..src_off + copy_bytes]);
                     }
                 }
             }
@@ -2246,20 +2396,208 @@ impl<G: GpuBackend> Engine<G> {
         Ok(())
     }
 
+    fn hash_subtree_for_sample(&self, ids: &[Uuid], key: TileKey, hasher: &mut DefaultHasher) {
+        for &cid in ids {
+            cid.hash(hasher);
+            if let Some(child) = self.doc.layers.get(&cid) {
+                child.info.visible.hash(hasher);
+                (child.info.kind as i32).hash(hasher);
+                child.info.opacity.to_bits().hash(hasher);
+                (child.info.blend as i32).hash(hasher);
+                child.info.clipped.hash(hasher);
+                child.content_id.hash(hasher);
+                child
+                    .tiles
+                    .get(&key)
+                    .map(|t| self.gpu.texture_id(t))
+                    .hash(hasher);
+                if let Some(m) = &child.layer_mask {
+                    true.hash(hasher);
+                    m.enabled.hash(hasher);
+                    m.background.hash(hasher);
+                    m.tiles
+                        .get(&key)
+                        .map(|t| self.gpu.texture_id(t))
+                        .hash(hasher);
+                } else {
+                    false.hash(hasher);
+                }
+                if child.info.kind == LayerKind::Group {
+                    self.hash_subtree_for_sample(&child.info.children, key, hasher);
+                }
+            }
+        }
+    }
+
+    fn group_descendants_fingerprint(&self, children: &[Uuid], key: TileKey) -> u64 {
+        let mut h = DefaultHasher::new();
+        self.doc.editing_mask().hash(&mut h);
+        self.blend_preview.hash(&mut h);
+        if let Some(f) = &self.floating {
+            f.id.hash(&mut h);
+            f.transform.a.to_bits().hash(&mut h);
+            f.transform.b.to_bits().hash(&mut h);
+            f.transform.c.to_bits().hash(&mut h);
+            f.transform.d.to_bits().hash(&mut h);
+            f.transform.tx.to_bits().hash(&mut h);
+            f.transform.ty.to_bits().hash(&mut h);
+        }
+        self.hash_subtree_for_sample(children, key, &mut h);
+        h.finish()
+    }
+
+    fn sample_fingerprint(&self, source: EyedropperSampleSource, key: TileKey) -> u64 {
+        let mut h = DefaultHasher::new();
+        let active = self.doc.active;
+        self.doc.is_visible(active).hash(&mut h);
+        self.blend_preview.hash(&mut h);
+        if let Some(f) = &self.floating {
+            f.id.hash(&mut h);
+            f.transform.a.to_bits().hash(&mut h);
+            f.transform.b.to_bits().hash(&mut h);
+            f.transform.c.to_bits().hash(&mut h);
+            f.transform.d.to_bits().hash(&mut h);
+            f.transform.tx.to_bits().hash(&mut h);
+            f.transform.ty.to_bits().hash(&mut h);
+        }
+        match source {
+            EyedropperSampleSource::AllLayers => {
+                self.dirty.contains(&key).hash(&mut h);
+                self.cache
+                    .get(&key)
+                    .map(|t| self.gpu.texture_id(t))
+                    .hash(&mut h);
+                self.ground
+                    .as_ref()
+                    .map(|t| self.gpu.texture_id(t))
+                    .hash(&mut h);
+                self.hash_subtree_for_sample(&self.doc.roots, key, &mut h);
+            }
+            EyedropperSampleSource::CurrentLayer => {
+                if let Some(layer) = self.doc.layers.get(&active) {
+                    (layer.info.kind as i32).hash(&mut h);
+                    layer.info.opacity.to_bits().hash(&mut h);
+                    (layer.info.blend as i32).hash(&mut h);
+                    layer.content_id.hash(&mut h);
+                    layer
+                        .tiles
+                        .get(&key)
+                        .map(|t| self.gpu.texture_id(t))
+                        .hash(&mut h);
+                    if let Some(m) = &layer.layer_mask {
+                        true.hash(&mut h);
+                        m.enabled.hash(&mut h);
+                        m.background.hash(&mut h);
+                        m.tiles
+                            .get(&key)
+                            .map(|t| self.gpu.texture_id(t))
+                            .hash(&mut h);
+                    } else {
+                        false.hash(&mut h);
+                    }
+                    if layer.info.kind == LayerKind::Group {
+                        self.hash_subtree_for_sample(&layer.info.children, key, &mut h);
+                    }
+                }
+            }
+        }
+        h.finish()
+    }
+
+    fn group_has_visible_content_at(&self, children: &[Uuid], key: TileKey) -> bool {
+        for &cid in children {
+            let Some(child) = self.doc.layers.get(&cid) else {
+                continue;
+            };
+            if !child.info.visible || child.info.opacity <= 0.0 {
+                continue;
+            }
+            match child.info.kind {
+                LayerKind::Paper => return true,
+                LayerKind::Paint => {
+                    if child.tiles.contains_key(&key) {
+                        return true;
+                    }
+                    if !self.doc.editing_mask() {
+                        if let Some(f) = &self.floating {
+                            if f.id == cid && !f.transform.is_identity() && f.affected_keys.contains(&key) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                LayerKind::Group => {
+                    if self.group_has_visible_content_at(&child.info.children, key) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub fn sample_color(
         &mut self,
         point: PointF,
         sample_mask_if_editing: bool,
     ) -> InkResult<Option<InkColor>> {
-        if !self.doc.bounds().contains_point(point) {
+        self.sample_color_with_source(
+            point,
+            EyedropperSampleSource::AllLayers,
+            sample_mask_if_editing,
+        )
+    }
+
+    pub fn sample_color_with_source(
+        &mut self,
+        point: PointF,
+        source: EyedropperSampleSource,
+        sample_mask_if_editing: bool,
+    ) -> InkResult<Option<InkColor>> {
+        if !point.x.is_finite()
+            || !point.y.is_finite()
+            || !self.doc.bounds().contains_point(point)
+        {
             return Ok(None);
         }
-        if sample_mask_if_editing && self.doc.editing_mask() {
-            return self.sample_layer_mask(point);
+        let ix = point.x.floor() as i32;
+        let iy = point.y.floor() as i32;
+        if ix < 0 || iy < 0 || ix >= self.doc.width || iy >= self.doc.height {
+            return Ok(None);
         }
-        let x = point.x as i32;
-        let y = point.y as i32;
-        let key = TileKey::new(x / TILE_SIDE, y / TILE_SIDE);
+        let key = TileKey::new(ix / TILE_SIDE, iy / TILE_SIDE);
+        let cache_key = SampleCacheKey {
+            epoch: self.content_epoch.load(Ordering::Relaxed),
+            revision: self.doc.revision,
+            active: self.doc.active,
+            editing_mask: self.doc.editing_mask(),
+            source,
+            sample_mask_if_editing,
+            ix,
+            iy,
+            fingerprint: self.sample_fingerprint(source, key),
+        };
+        if let Some((cached_key, cached_val)) = self.sample_cache {
+            if cached_key == cache_key {
+                return Ok(cached_val);
+            }
+        }
+
+        let result = if sample_mask_if_editing && self.doc.editing_mask() {
+            self.sample_layer_mask(point)?
+        } else {
+            match source {
+                EyedropperSampleSource::AllLayers => self.sample_all_layers(ix, iy, key)?,
+                EyedropperSampleSource::CurrentLayer => self.sample_current_layer(ix, iy, key)?,
+            }
+        };
+        self.sample_cache = Some((cache_key, result));
+        Ok(result)
+    }
+
+    fn sample_all_layers(&mut self, ix: i32, iy: i32, key: TileKey) -> InkResult<Option<InkColor>> {
+        let lx = (ix % TILE_SIDE) as u32;
+        let ly = (iy % TILE_SIDE) as u32;
         let mut batch = self.gpu.begin_batch()?;
         self.update_ground(&mut batch)?;
         let tile = if self.dirty.remove(&key) {
@@ -2272,19 +2610,179 @@ impl<G: GpuBackend> Engine<G> {
                 .cloned()
                 .unwrap_or_else(|| self.ground.clone().unwrap())
         };
-        self.gpu.submit_and_wait(batch)?;
         let c = self
             .gpu
-            .readback_pixel_rgba8(&tile, (x % TILE_SIDE) as u32, (y % TILE_SIDE) as u32)?;
-        if c[3] == 0 {
+            .submit_and_readback_pixel_rgba8(batch, &tile, lx, ly)?;
+        Ok(unpremultiplied_color(c))
+    }
+
+    fn sample_current_layer(
+        &mut self,
+        ix: i32,
+        iy: i32,
+        key: TileKey,
+    ) -> InkResult<Option<InkColor>> {
+        let id = self.doc.active;
+        let Some(layer) = self.doc.layers.get(&id).cloned() else {
+            return Ok(None);
+        };
+        if !self.doc.is_visible(id) || layer.info.opacity <= 0.0 {
             return Ok(None);
         }
-        let a = c[3] as f32;
-        Ok(Some(InkColor::new(
-            (c[0] as f32) / a,
-            (c[1] as f32) / a,
-            (c[2] as f32) / a,
-        )))
+        let lx = (ix % TILE_SIDE) as u32;
+        let ly = (iy % TILE_SIDE) as u32;
+
+        // Regression #5 / Trap #2: active floating transform belongs to paint pixels ONLY when
+        // `!doc.editing_mask()`, and belongs to mask pixels ONLY when `doc.editing_mask()`.
+        let has_active_floating = self
+            .floating
+            .as_ref()
+            .is_some_and(|f| f.id == id && !f.transform.is_identity() && f.affected_keys.contains(&key));
+        let has_paint_transform = !self.doc.editing_mask() && has_active_floating;
+        let has_mask_transform = self.doc.editing_mask() && has_active_floating;
+
+        // CPU short-circuit #1: sparse unallocated paint tile with no paint transform -> 0 GPU work.
+        if layer.info.kind == LayerKind::Paint
+            && !has_paint_transform
+            && !layer.tiles.contains_key(&key)
+        {
+            return Ok(None);
+        }
+
+        // CPU short-circuit #2: enabled uniform black mask with no mask tile or mask transform -> 0 GPU work.
+        let active_mask = layer.layer_mask.as_ref().filter(|m| m.enabled);
+        if let Some(m) = active_mask {
+            if !has_mask_transform && !m.tiles.contains_key(&key) && m.background == 0 {
+                return Ok(None);
+            }
+        }
+
+        // CPU short-circuit #3: empty group at `key` -> 0 GPU work.
+        if layer.info.kind == LayerKind::Group
+            && !self.group_has_visible_content_at(&layer.info.children, key)
+        {
+            return Ok(None);
+        }
+
+        // CPU short-circuit #4: unmasked (or uniform-white-masked) paper layer -> 0 GPU work.
+        let needs_mask_gpu = active_mask
+            .map(|m| has_mask_transform || m.tiles.contains_key(&key))
+            .unwrap_or(false);
+        if layer.info.kind == LayerKind::Paper && !needs_mask_gpu {
+            return Ok(Some(InkColor::WHITE));
+        }
+
+        // Prepare ONE fused command batch covering any mask transform, paint transform, or group compose.
+        let mut batch = self.gpu.begin_batch()?;
+        let mask_tex: Option<G::Texture> = if let Some(m) = active_mask {
+            if has_mask_transform {
+                self.transformed_tile(id, key, &mut batch)?
+                    .or_else(|| m.tiles.get(&key).cloned())
+            } else {
+                m.tiles.get(&key).cloned()
+            }
+        } else {
+            None
+        };
+
+        match layer.info.kind {
+            LayerKind::Paper => {
+                if let Some(mt) = &mask_tex {
+                    let mpx = self
+                        .gpu
+                        .submit_and_readback_pixel_rgba8(batch, mt, lx, ly)?;
+                    if mpx[0] == 0 {
+                        return Ok(None);
+                    }
+                }
+                Ok(Some(InkColor::WHITE))
+            }
+            LayerKind::Paint => {
+                let paint_tex = if has_paint_transform {
+                    self.transformed_tile(id, key, &mut batch)?
+                } else {
+                    layer.tiles.get(&key).cloned()
+                };
+                let Some(pt) = paint_tex else {
+                    return Ok(None);
+                };
+                if let Some(mt) = &mask_tex {
+                    let (mpx, cpx) = self.gpu.submit_and_readback_two_pixels_rgba8(
+                        batch,
+                        (mt, lx, ly),
+                        (&pt, lx, ly),
+                    )?;
+                    if mpx[0] == 0 {
+                        return Ok(None);
+                    }
+                    Ok(unpremultiplied_color(cpx))
+                } else {
+                    let cpx = self
+                        .gpu
+                        .submit_and_readback_pixel_rgba8(batch, &pt, lx, ly)?;
+                    Ok(unpremultiplied_color(cpx))
+                }
+            }
+            LayerKind::Group => {
+                let epoch = self.content_epoch.load(Ordering::Relaxed);
+                let revision = self.doc.revision;
+                let group_fp = self.group_descendants_fingerprint(&layer.info.children, key);
+                let group_tile = if let Some(cached) = &self.group_sample_tile {
+                    if cached.epoch == epoch
+                        && cached.revision == revision
+                        && cached.group_id == id
+                        && cached.key == key
+                        && cached.fingerprint == group_fp
+                    {
+                        cached.tile.clone()
+                    } else {
+                        let dst = self.gpu.alloc_tile()?;
+                        self.gpu.fill_tex(&mut batch, &dst, [0.0; 4]);
+                        self.scratch_index = 0;
+                        self.compose(&layer.info.children, key, &mut batch, &dst, None)?;
+                        self.group_sample_tile = Some(GroupSampleTile {
+                            epoch,
+                            revision,
+                            group_id: id,
+                            key,
+                            fingerprint: group_fp,
+                            tile: dst.clone(),
+                        });
+                        dst
+                    }
+                } else {
+                    let dst = self.gpu.alloc_tile()?;
+                    self.gpu.fill_tex(&mut batch, &dst, [0.0; 4]);
+                    self.scratch_index = 0;
+                    self.compose(&layer.info.children, key, &mut batch, &dst, None)?;
+                    self.group_sample_tile = Some(GroupSampleTile {
+                        epoch,
+                        revision,
+                        group_id: id,
+                        key,
+                        fingerprint: group_fp,
+                        tile: dst.clone(),
+                    });
+                    dst
+                };
+                if let Some(mt) = &mask_tex {
+                    let (mpx, cpx) = self.gpu.submit_and_readback_two_pixels_rgba8(
+                        batch,
+                        (mt, lx, ly),
+                        (&group_tile, lx, ly),
+                    )?;
+                    if mpx[0] == 0 {
+                        return Ok(None);
+                    }
+                    Ok(unpremultiplied_color(cpx))
+                } else {
+                    let cpx = self
+                        .gpu
+                        .submit_and_readback_pixel_rgba8(batch, &group_tile, lx, ly)?;
+                    Ok(unpremultiplied_color(cpx))
+                }
+            }
+        }
     }
 
     // -------------------------------------------------------------------------

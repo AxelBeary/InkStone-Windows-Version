@@ -14,6 +14,7 @@ struct ShaderJob {
 const SHADERS: &[ShaderJob] = &[
     ShaderJob { out_name: "fillTex", file: "paint.hlsl", entry: "fillTex", profile: "cs_6_0", defines: &["ENTRY_FILLTEX"] },
     ShaderJob { out_name: "fillRg32f", file: "paint.hlsl", entry: "fillTex", profile: "cs_6_0", defines: &["ENTRY_FILL_RG32F"] },
+    ShaderJob { out_name: "fillR", file: "paint.hlsl", entry: "fillTex", profile: "cs_6_0", defines: &["ENTRY_FILL_R"] },
     ShaderJob { out_name: "paint", file: "paint.hlsl", entry: "paint", profile: "cs_6_0", defines: &["ENTRY_PAINT"] },
     ShaderJob { out_name: "paint_pingpong", file: "paint.hlsl", entry: "paint", profile: "cs_6_0", defines: &["ENTRY_PAINT", "INKSTONE_PINGPONG"] },
     ShaderJob { out_name: "paintWillow", file: "paint.hlsl", entry: "paintWillow", profile: "cs_6_0", defines: &["ENTRY_PAINTWILLOW"] },

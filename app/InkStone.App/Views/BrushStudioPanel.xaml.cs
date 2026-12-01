@@ -4,6 +4,7 @@ using System.Globalization;
 using InkStone.App.Controls;
 using InkStone.App.Models;
 using InkStone.App.Native;
+using InkStone.App.Shortcuts;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -38,12 +39,17 @@ public sealed partial class BrushStudioPanel : UserControl
             if (_viewModel != null)
             {
                 _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+                _viewModel.InteractiveTipResized -= OnInteractiveTipResized;
+                _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
             }
             _viewModel = value;
             LivePreviewControl.ViewModel = _viewModel;
             if (_viewModel != null && IsLoaded)
             {
                 _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+                _viewModel.InteractiveTipResized += OnInteractiveTipResized;
+                _viewModel.ShortcutsDisplayChanged += OnShortcutsDisplayChanged;
+                UpdateShortcutTooltips();
                 SyncFromViewModel();
             }
         }
@@ -60,8 +66,13 @@ public sealed partial class BrushStudioPanel : UserControl
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            _viewModel.InteractiveTipResized -= OnInteractiveTipResized;
+            _viewModel.InteractiveTipResized += OnInteractiveTipResized;
+            _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
+            _viewModel.ShortcutsDisplayChanged += OnShortcutsDisplayChanged;
         }
         LivePreviewControl.ViewModel = _viewModel;
+        UpdateShortcutTooltips();
         SyncFromViewModel();
     }
 
@@ -70,7 +81,37 @@ public sealed partial class BrushStudioPanel : UserControl
         if (_viewModel != null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.InteractiveTipResized -= OnInteractiveTipResized;
+            _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
         }
+    }
+
+    private void OnShortcutsDisplayChanged()
+    {
+        if (!IsLoaded) return;
+        DispatcherQueue.TryEnqueue(UpdateShortcutTooltips);
+    }
+
+    private void UpdateShortcutTooltips()
+    {
+        ToolTipService.SetToolTip(
+            OpenLibraryButton,
+            ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, "打开笔刷库", ShortcutAction.PanelBrushLibrary));
+    }
+
+    private void OnInteractiveTipResized()
+    {
+        if (!IsLoaded || _viewModel == null) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || _viewModel == null) return;
+            _syncing = true;
+            var p = _viewModel.BrushProfile;
+            HardnessSlider.Value = p.Hardness * 100.0;
+            HardnessValueText.Text = $"{(int)MathF.Round(p.Hardness * 100f)}%";
+            UpdateDialVisual(p);
+            _syncing = false;
+        });
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -82,6 +123,8 @@ public sealed partial class BrushStudioPanel : UserControl
             return;
         }
         if (_syncQueued || e.PropertyName is not (nameof(StudioViewModel.SelectedPresetTitle)
+            or nameof(StudioViewModel.StrokeOptimizationHeaderTitle)
+            or nameof(StudioViewModel.ActiveTool)
             or nameof(StudioViewModel.BrushProfile))) return;
 
         _syncQueued = DispatcherQueue.TryEnqueue(() =>
@@ -96,7 +139,9 @@ public sealed partial class BrushStudioPanel : UserControl
         if (_viewModel == null) return;
         _syncing = true;
 
-        PresetNameText.Text = _viewModel.SelectedPresetTitle;
+        string headerTitle = _viewModel.StrokeOptimizationHeaderTitle;
+        PresetNameText.Text = headerTitle;
+        ToolTipService.SetToolTip(PresetNameText, headerTitle);
         var p = _viewModel.BrushProfile;
 
         TipRoundBtn.IsChecked = p.TipShape == InkBrushTipShape.Round;

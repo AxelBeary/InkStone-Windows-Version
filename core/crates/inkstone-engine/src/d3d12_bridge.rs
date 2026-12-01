@@ -30,6 +30,7 @@ fn to_gpu_format(fmt: GpuFormat) -> TextureFormat {
     match fmt {
         GpuFormat::Rgba8Unorm => TextureFormat::Rgba8Unorm,
         GpuFormat::R16Float => TextureFormat::R16Float,
+        GpuFormat::R32Float => TextureFormat::R32Float,
         GpuFormat::Rgba16Float => TextureFormat::Rgba16Float,
         GpuFormat::R8Unorm => TextureFormat::R8Unorm,
         GpuFormat::Rg32Float => TextureFormat::Rg32Float,
@@ -225,6 +226,13 @@ impl GpuBackend for D3D12GpuBackend {
         Ok(self.ctx.create_document_tile()?)
     }
 
+    fn coverage_format(&self) -> GpuFormat {
+        match self.ctx.coverage_format() {
+            TextureFormat::R16Float => GpuFormat::R16Float,
+            _ => GpuFormat::R32Float,
+        }
+    }
+
     fn texture_id(&self, tex: &Self::Texture) -> u64 {
         tex.id()
     }
@@ -330,8 +338,34 @@ impl GpuBackend for D3D12GpuBackend {
         Ok(self.ctx.read_texture_bytes(tex)?)
     }
 
+    fn readback_tiles_rgba8(&self, tiles: &[Self::Texture]) -> InkResult<Vec<Vec<u8>>> {
+        let refs: Vec<&Arc<GpuTexture>> = tiles.iter().collect();
+        Ok(self.ctx.read_tiles_rgba8(&refs)?)
+    }
+
     fn readback_pixel_rgba8(&self, tex: &Self::Texture, x: u32, y: u32) -> InkResult<[u8; 4]> {
         Ok(self.ctx.read_pixel_rgba8(tex, x, y)?)
+    }
+
+    fn submit_and_readback_pixel_rgba8(
+        &self,
+        batch: Self::Batch,
+        tex: &Self::Texture,
+        x: u32,
+        y: u32,
+    ) -> InkResult<[u8; 4]> {
+        let opt = if batch.is_empty() { None } else { Some(batch) };
+        Ok(self.ctx.submit_and_readback_pixel_rgba8(opt, tex, x, y)?)
+    }
+
+    fn submit_and_readback_two_pixels_rgba8(
+        &self,
+        batch: Self::Batch,
+        first: (&Self::Texture, u32, u32),
+        second: (&Self::Texture, u32, u32),
+    ) -> InkResult<([u8; 4], [u8; 4])> {
+        let opt = if batch.is_empty() { None } else { Some(batch) };
+        Ok(self.ctx.submit_and_readback_two_pixels_rgba8(opt, first, second)?)
     }
 
     fn copy_texture(

@@ -110,6 +110,12 @@ public enum InkWillowMode : int
     Erase = 1,
 }
 
+public enum InkEyedropperSampleSource : int
+{
+    AllLayers = 0,
+    CurrentLayer = 1,
+}
+
 public enum InkGradientOp : int
 {
     Linear = 0,

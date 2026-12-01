@@ -42,10 +42,31 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish exited with code $LASTEXITCODE."
     }
-    foreach ($file in @('InkStone.App.exe', 'inkstone_core.dll', 'Microsoft.UI.Xaml.dll', 'coreclr.dll',
-                       'InkStone.App.pri', 'MainWindow.xbf', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $publish $file) -PathType Leaf)) {
+    $requiredFiles = @(
+        'InkStone.App.exe',
+        'inkstone_core.dll',
+        'Microsoft.UI.Xaml.dll',
+        'coreclr.dll',
+        'InkStone.App.pri',
+        'MainWindow.xbf',
+        'Views\ShortcutManagerWindow.xbf',
+        'Views\WhatsNewWindow.xbf',
+        'Assets\WhatsNew\whatsnew-eraser-dark.png',
+        'Assets\WhatsNew\whatsnew-eraser-light.png',
+        'Assets\WhatsNew\whatsnew-eyedropper-dark.png',
+        'Assets\WhatsNew\whatsnew-eyedropper-light.png',
+        'Assets\WhatsNew\whatsnew-shortcuts-dark.png',
+        'Assets\WhatsNew\whatsnew-shortcuts-light.png',
+        'LICENSE.txt',
+        'THIRD-PARTY-NOTICES.txt'
+    )
+    foreach ($file in $requiredFiles) {
+        $fullFile = Join-Path $publish $file
+        if (-not (Test-Path -LiteralPath $fullFile -PathType Leaf)) {
             throw "The publish output is missing $file."
+        }
+        if ($file -like 'Assets\WhatsNew\*.png' -and (Get-Item -LiteralPath $fullFile).Length -lt 4096) {
+            throw "The What's New Windows screenshot asset appears empty or invalid: $file."
         }
     }
 

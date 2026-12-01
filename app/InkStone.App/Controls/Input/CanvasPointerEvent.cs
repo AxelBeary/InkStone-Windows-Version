@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -13,14 +15,18 @@ internal enum PenEvent { Entered, Pressed, Moved, Released, Exited, Canceled }
 internal readonly record struct CanvasPoint(
     Point Position, uint PointerId, uint FrameId, ulong Timestamp, PointerDeviceType PointerDeviceType,
     bool IsInContact, bool IsInRange, bool IsCanceled, bool IsLeftButtonPressed, bool IsMiddleButtonPressed,
-    bool IsEraser, float Pressure, float XTilt, float YTilt, float Twist)
+    bool IsEraser, float Pressure, float XTilt, float YTilt, float Twist,
+    bool IsRightButtonPressed = false, bool IsBarrelButtonPressed = false, bool IsInverted = false)
 {
     public static CanvasPoint Read(PointerPoint point)
     {
         var p = point.Properties;
+        bool inverted = p.IsInverted;
+        bool eraser = p.IsEraser || inverted;
         return new(point.Position, point.PointerId, point.FrameId, point.Timestamp, point.PointerDeviceType,
             point.IsInContact, p.IsInRange, p.IsCanceled, p.IsLeftButtonPressed, p.IsMiddleButtonPressed,
-            p.IsEraser, p.Pressure, p.XTilt, p.YTilt, p.Twist);
+            eraser, p.Pressure, p.XTilt, p.YTilt, p.Twist,
+            p.IsRightButtonPressed, p.IsBarrelButtonPressed, inverted);
     }
 }
 

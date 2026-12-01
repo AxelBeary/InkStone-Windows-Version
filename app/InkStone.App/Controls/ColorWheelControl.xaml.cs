@@ -30,6 +30,7 @@ public sealed partial class ColorWheelControl : UserControl
     private float _hue = 0.55f;
     private float _saturation = 0.37f;
     private float _brightness = 0.34f;
+    private bool _isDimmedForTransparent;
 
     private int _cachedRingPx;
     private WriteableBitmap? _ringBitmap;
@@ -53,6 +54,23 @@ public sealed partial class ColorWheelControl : UserControl
     public float Hue => _hue;
     public float Saturation => _saturation;
     public float Brightness => _brightness;
+
+    /// <summary>
+    /// Dims the Hue/SV thumbs while foreground transparent ink is active,
+    /// keeping the wheel interactive so any click/drag immediately restores solid color.
+    /// </summary>
+    public bool IsDimmedForTransparent
+    {
+        get => _isDimmedForTransparent;
+        set
+        {
+            if (_isDimmedForTransparent == value) return;
+            _isDimmedForTransparent = value;
+            double opacity = value ? 0.38 : 1.0;
+            HueThumb.Opacity = opacity;
+            SvThumb.Opacity = opacity;
+        }
+    }
 
     public void SetHsv(float hue, float saturation, float brightness)
     {

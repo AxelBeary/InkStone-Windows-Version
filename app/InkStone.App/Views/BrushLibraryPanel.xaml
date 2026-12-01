@@ -7,11 +7,60 @@
 
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="8,6,8,6">
+        <!-- Eraser Context Banner (Visible only when ActiveTool == Eraser) -->
+        <Border
+            x:Name="EraserContextBanner"
+            Grid.Row="0"
+            Visibility="Collapsed"
+            Margin="8,6,8,2"
+            Padding="10,6"
+            CornerRadius="6"
+            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            AutomationProperties.AutomationId="BrushLibraryEraserBanner">
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon
+                    Grid.Column="0"
+                    Glyph="&#xE75C;"
+                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                    FontSize="13"
+                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    Grid.Column="1"
+                    Text="为橡皮擦选择笔刷"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    FontWeight="SemiBold"
+                    VerticalAlignment="Center"
+                    TextTrimming="CharacterEllipsis" />
+                <Button
+                    x:Name="SyncEraserButton"
+                    Grid.Column="2"
+                    Content="同步画笔"
+                    MinHeight="28"
+                    Height="28"
+                    Padding="8,0"
+                    FontSize="12"
+                    CornerRadius="4"
+                    Click="OnSyncEraserClick"
+                    ToolTipService.ToolTip="将橡皮擦同步为当前画笔"
+                    AutomationProperties.AutomationId="BrushLibrarySyncEraserButton"
+                    AutomationProperties.Name="同步画笔" />
+            </Grid>
+        </Border>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="8,6,8,6">
             <ItemsRepeater x:Name="FoldersHost" ElementPrepared="OnRowPrepared" ElementClearing="OnRowClearing">
                 <ItemsRepeater.Layout><StackLayout Spacing="4" /></ItemsRepeater.Layout>
                 <ItemsRepeater.ItemTemplate>
@@ -22,7 +71,7 @@
 
         <TextBlock
             x:Name="EmptySearchText"
-            Grid.Row="0"
+            Grid.Row="1"
             Visibility="Collapsed"
             Text="没有匹配的笔刷"
             HorizontalAlignment="Center"
@@ -31,7 +80,7 @@
             Foreground="{ThemeResource InspectorSecondaryTextBrush}" />
 
         <!-- Footer Bar -->
-        <Grid Grid.Row="1" Padding="8,6" ColumnSpacing="4">
+        <Grid Grid.Row="2" Padding="8,6" ColumnSpacing="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -85,7 +134,7 @@
                     Height="28"
                     Padding="0"
                     Click="OnSearchOpenClick"
-                    ToolTipService.ToolTip="搜索笔刷 (Ctrl+F)"
+                    ToolTipService.ToolTip="搜索笔刷"
                     AutomationProperties.AutomationId="BrushSearchOpenButton"
                     AutomationProperties.Name="搜索笔刷">
                     <FontIcon Glyph="&#xE721;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="12" />

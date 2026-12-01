@@ -45,12 +45,19 @@ public sealed partial class GalleryView : UserControl
     private readonly CanvasSpec _templateSpec = new();
     private bool _syncingTemplate;
     private bool _galleryActionInProgress;
+    private bool _refreshQueued;
+    private bool _pendingFullRefresh;
+    private bool _dirtyWhileHidden;
 
     public GalleryView()
     {
         InitializeComponent();
         ArtworkGridView.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnArtworkKeyDown), handledEventsToo: true);
-        ActualThemeChanged += (_, _) => RefreshUI();
+        ActualThemeChanged += (_, _) =>
+        {
+            if (_viewModel?.IsGalleryVisible == true) QueueRefresh(full: true);
+            else _dirtyWhileHidden = true;
+        };
         SyncTemplatePanelFromSpec();
     }
 
@@ -63,24 +70,67 @@ public sealed partial class GalleryView : UserControl
             if (_viewModel != null)
             {
                 _viewModel.StateSynced -= OnViewModelStateSynced;
+                _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             }
             _viewModel = value;
             if (_viewModel != null)
             {
                 _viewModel.StateSynced += OnViewModelStateSynced;
-                RefreshUI();
+                _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+                if (_viewModel.IsGalleryVisible) QueueRefresh(full: true);
+                else _dirtyWhileHidden = true;
             }
         }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        RefreshUI();
+        if (_viewModel?.IsGalleryVisible == true)
+        {
+            if (_dirtyWhileHidden || ArtworkGridView.Items.Count == 0) RefreshUI();
+        }
+        else
+        {
+            _dirtyWhileHidden = true;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(StudioViewModel.IsGalleryVisible) && _viewModel?.IsGalleryVisible == true && _dirtyWhileHidden)
+        {
+            QueueRefresh(full: true);
+        }
     }
 
     private void OnViewModelStateSynced()
     {
-        DispatcherQueue.TryEnqueue(RefreshUI);
+        if (_viewModel?.IsGalleryVisible != true)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+        QueueRefresh(full: true);
+    }
+
+    private void QueueRefresh(bool full)
+    {
+        if (full) _pendingFullRefresh = true;
+        if (_refreshQueued) return;
+        _refreshQueued = DispatcherQueue.TryEnqueue(() =>
+        {
+            bool runFull = _pendingFullRefresh;
+            _refreshQueued = false;
+            _pendingFullRefresh = false;
+            if (_viewModel?.IsGalleryVisible != true)
+            {
+                _dirtyWhileHidden = true;
+                return;
+            }
+            _dirtyWhileHidden = false;
+            if (runFull) RefreshUI();
+            else RefreshContentOnly();
+        });
     }
 
     public void FocusSearch()
@@ -101,6 +151,12 @@ public sealed partial class GalleryView : UserControl
     internal void RefreshUI()
     {
         if (_viewModel == null) return;
+        if (!_viewModel.IsGalleryVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+        _dirtyWhileHidden = false;
         SyncNavigationPane();
         RefreshContentOnly();
     }
@@ -191,6 +247,12 @@ public sealed partial class GalleryView : UserControl
     internal void RefreshContentOnly()
     {
         if (_viewModel == null) return;
+        if (!_viewModel.IsGalleryVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+        _dirtyWhileHidden = false;
 
         SortButton.Visibility = _navMode == NavMode.Templates ? Visibility.Collapsed : Visibility.Visible;
         SortButton.Label = _viewModel.GallerySort.Title();
@@ -572,7 +634,7 @@ public sealed partial class GalleryView : UserControl
         if (_viewModel == null) return;
         string clean = TplTitleBox.Text.Trim();
         _templateSpec.Title = string.IsNullOrEmpty(clean) ? "未命名作品" : clean;
-        _viewModel.CreateNewDocument(new CanvasSpec
+        _ = _viewModel.CreateNewDocumentAsync(new CanvasSpec
         {
             Title = _templateSpec.Title,
             Width = _templateSpec.Width,

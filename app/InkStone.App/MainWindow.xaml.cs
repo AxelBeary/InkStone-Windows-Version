@@ -27,7 +27,10 @@ public sealed partial class MainWindow : Window
     public StudioViewModel ViewModel { get; }
     private readonly ThemeSettings _themeSettings;
     private readonly SemaphoreSlim _penModeChange = new(1);
+    private bool _themeSettingsSubscribed;
     private bool _windowClosed;
+    private bool _forceClose;
+    private bool _closePromptInProgress;
     private bool _isFullscreen;
     private ReferenceImageWindow? _referenceImage;
 
@@ -78,6 +81,7 @@ public sealed partial class MainWindow : Window
 
         _themeSettings = ThemeSettings.CreateForWindowId(AppWindow.Id);
         _themeSettings.Changed += OnSystemThemeChanged;
+        _themeSettingsSubscribed = true;
         WindowRootGrid.ActualThemeChanged += (_, _) => ApplyTitleBarCaptionColors();
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
@@ -93,12 +97,13 @@ public sealed partial class MainWindow : Window
         ViewModel.ShowOpenFileDialogRequested += () => _ = ShowOpenFilePickerAsync();
         ViewModel.ShowSaveAsDialogRequested += () => _ = ShowSaveAsPickerAsync();
         ViewModel.ShowRefineSelectionDialogRequested += () => _ = ShowRefineSelectionDialogAsync();
-        ViewModel.ShowShortcutsDialogRequested += () => _ = ShowShortcutsDialogAsync();
+        ViewModel.ShowShortcutsDialogRequested += ShowShortcutManager;
         ViewModel.FocusGallerySearchRequested += () => Gallery.FocusSearch();
 
         Activated += (_, args) =>
         {
             bool active = args.WindowActivationState != WindowActivationState.Deactivated;
+            OnWindowActivatedShortcuts(active);
             Studio.CanvasControl.SetWindowActive(active);
             if (active && ViewModel.IsGalleryVisible && !ViewModel.GalleryOperationPending)
             {
@@ -107,17 +112,25 @@ public sealed partial class MainWindow : Window
             }
         };
 
-        AppWindow.Closing += (_, args) => args.Cancel = !ViewModel.SaveDocumentSilent();
+        AppWindow.Closing += OnAppWindowClosing;
+        // Detach ThemeSettings BEFORE the Win32 HWND completes WM_NCDESTROY: in Windows App SDK
+        // (Microsoft.UI.dll themesettings.cpp), calling ThemeSettings.Changed -= inside Window.Closed
+        // invokes DetachWindowFeature on an already-destroyed HWND, throwing E_FAIL (0x80004005)
+        // across a noexcept boundary -> std::terminate() -> 0xC0000409 (FAST_FAIL_FATAL_APP_EXIT).
+        AppWindow.Destroying += (_, _) => DetachThemeSettings();
         Closed += (_, _) =>
         {
             _windowClosed = true;
+            DisposeWhatsNew();
+            DisposeShortcuts();
             Studio.ClosePenInput();
             _referenceImage?.Close();
-            _themeSettings.Changed -= OnSystemThemeChanged;
             Studio.CloseAllFloatingPanels();
             ViewModel.Dispose();
         };
 
+        InitializeShortcuts();
+        InitializeWhatsNew(onOpenShortcutSettings: ShowShortcutManager);
         SyncChrome();
 
         if (runDemoStrokes)
@@ -147,6 +160,15 @@ public sealed partial class MainWindow : Window
             or nameof(StudioViewModel.IsInspectorVisible))
         {
             SyncChrome();
+            if (e.PropertyName == nameof(StudioViewModel.IsGalleryVisible))
+                UpdateImeSuppression();
+        }
+        if (e.PropertyName is nameof(StudioViewModel.EyedropperSampleSource)
+            or nameof(StudioViewModel.IsTransparentForeground)
+            or nameof(StudioViewModel.IsTransparentBackground)
+            or nameof(StudioViewModel.TransparentSlot))
+        {
+            SyncMenuToggleStates();
         }
     }
 
@@ -176,18 +198,33 @@ public sealed partial class MainWindow : Window
 
         Gallery.Visibility = galleryVis;
         Studio.Visibility = studioVis;
+        SyncMenuToggleStates();
     }
 
-    private void OnSystemThemeChanged(ThemeSettings sender, object args) =>
+    private void DetachThemeSettings()
+    {
+        if (!_themeSettingsSubscribed) return;
+        _themeSettingsSubscribed = false;
+        _themeSettings.Changed -= OnSystemThemeChanged;
+    }
+
+    private void OnSystemThemeChanged(ThemeSettings sender, object args)
+    {
+        InkStone.App.Controls.WindowThemeChangeListener.NotifySystemThemeChanged();
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (_windowClosed) return;
             ApplyTitleBarCaptionColors();
             Studio.RefreshToolRailBrushes();
             Gallery.RefreshContentOnly();
         });
+    }
 
-    private void ApplyTitleBarCaptionColors() =>
+    private void ApplyTitleBarCaptionColors()
+    {
+        if (_windowClosed) return;
         ApplyCaptionColors(AppWindow.TitleBar, WindowRootGrid.ActualTheme, _themeSettings.HighContrast);
+    }
 
     internal static void ApplyCaptionColors(AppWindowTitleBar tb, ElementTheme theme, bool useSystemColors)
     {
@@ -208,279 +245,6 @@ public sealed partial class MainWindow : Window
         tb.ButtonPressedBackgroundColor = useSystemColors ? null : isDark
             ? Windows.UI.Color.FromArgb(40, 255, 255, 255)
             : Windows.UI.Color.FromArgb(28, 0, 0, 0);
-    }
-
-    // ── Complete Windows Keyboard Shortcuts (matching macOS 1:1 with Ctrl/Alt) ──
-    private static bool IsKeyDown(VirtualKey key) =>
-        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
-
-    private bool IsTextInputFocused()
-    {
-        object? focused = FocusManager.GetFocusedElement(WindowRootGrid.XamlRoot);
-        return focused is TextBox or PasswordBox or RichEditBox or AutoSuggestBox or NumberBox;
-    }
-
-    private void WindowRootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (ViewModel.GalleryOperationPending ||
-            VisualTreeHelper.GetOpenPopupsForXamlRoot(WindowRootGrid.XamlRoot).Any(p => p.Child is ContentDialog)) return;
-        bool ctrl = IsKeyDown(VirtualKey.Control);
-        bool alt = IsKeyDown(VirtualKey.Menu);
-        bool shift = IsKeyDown(VirtualKey.Shift);
-
-        if (e.Key == VirtualKey.F11)
-        {
-            ToggleFullscreen();
-            e.Handled = true;
-            return;
-        }
-
-        if (ViewModel.IsGalleryVisible)
-        {
-            if (ctrl && !alt && e.Key == VirtualKey.F) ViewModel.RequestFocusSearch();
-            else if (ctrl && !alt && !shift && e.Key == VirtualKey.O) ViewModel.RequestOpenFileDialog();
-            else if (ctrl && !alt && !shift && e.Key == VirtualKey.N) ViewModel.RequestNewCanvasDialog();
-            else if ((ctrl && shift && !alt && e.Key == VirtualKey.G) || (!IsTextInputFocused() && e.Key == VirtualKey.Escape))
-                _ = ViewModel.ToggleGalleryAsync();
-            else return;
-            e.Handled = true;
-            return;
-        }
-
-        // Text controls retain their native editing shortcuts.
-        if (ctrl)
-        {
-            bool editingText = IsTextInputFocused();
-            if (editingText && e.Key is VirtualKey.C or VirtualKey.X or VirtualKey.V or VirtualKey.A or VirtualKey.Z)
-            {
-                return;
-            }
-
-            bool handled = HandleControlShortcut(e.Key, shift, alt);
-            if (handled) e.Handled = true;
-            return;
-        }
-
-        // Alt modifier tracking for temporary eyedropper / cursor
-        if (e.Key == VirtualKey.Menu)
-        {
-            Studio.CanvasControl.OnModifierKeyDown(VirtualKey.Menu);
-            return;
-        }
-
-        if (IsTextInputFocused()) return;
-
-        if (e.Key == VirtualKey.Z && e.KeyStatus.WasKeyDown)
-        {
-            e.Handled = true;
-            return;
-        }
-
-        // Non-Ctrl painting & viewport shortcuts
-        if (HandleStudioKey(e.Key, shift, alt))
-        {
-            e.Handled = true;
-        }
-    }
-
-    private void WindowRootGrid_KeyUp(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key is VirtualKey.Space or VirtualKey.R or VirtualKey.Menu)
-        {
-            Studio.CanvasControl.OnModifierKeyUp(e.Key);
-        }
-    }
-
-    private bool HandleControlShortcut(VirtualKey key, bool shift, bool alt)
-    {
-        switch (key)
-        {
-            case VirtualKey.Z:
-                if (shift) ViewModel.Redo();
-                else ViewModel.Undo();
-                return true;
-            case VirtualKey.Y:
-                ViewModel.Redo();
-                return true;
-            case VirtualKey.S:
-                if (shift) ViewModel.RequestSaveAsDialog();
-                else ViewModel.SaveDocument();
-                return true;
-            case VirtualKey.N:
-                if (shift) ViewModel.AddPaintLayer();
-                else ViewModel.RequestNewCanvasDialog();
-                return true;
-            case VirtualKey.O:
-                ViewModel.RequestOpenFileDialog();
-                return true;
-            case VirtualKey.E:
-                if (alt && shift) ViewModel.RequestExportDialog();
-                else if (shift) ViewModel.MergeVisible();
-                else ViewModel.MergeDown();
-                return true;
-            case VirtualKey.G:
-                if (alt) ViewModel.ToggleActiveClip();
-                else if (shift) _ = ViewModel.ToggleGalleryAsync();
-                else ViewModel.GroupActiveLayer();
-                return true;
-            case VirtualKey.J:
-                ViewModel.DuplicateActiveLayer();
-                return true;
-            case VirtualKey.T:
-                ViewModel.SelectTool(InkTool.Transform);
-                return true;
-            case VirtualKey.A:
-                ViewModel.SelectAll();
-                return true;
-            case VirtualKey.D:
-                ViewModel.ClearSelection();
-                return true;
-            case VirtualKey.I:
-                if (alt) ViewModel.ToggleInspector();
-                else if (shift) ViewModel.InvertSelection();
-                else return false;
-                return true;
-            case VirtualKey.B:
-                if (alt) ViewModel.RequestShowBrushParameters();
-                else if (shift) ViewModel.RequestShowBrushLibrary();
-                else return false;
-                return true;
-            case VirtualKey.X:
-                ViewModel.CutToClipboard();
-                return true;
-            case VirtualKey.C:
-                ViewModel.CopyToClipboard();
-                return true;
-            case VirtualKey.V:
-                _ = ViewModel.PasteFromClipboardAsync();
-                return true;
-            case VirtualKey.F:
-                ViewModel.RequestFocusSearch();
-                return true;
-            case VirtualKey.Number0:
-            case VirtualKey.NumberPad0:
-                ViewModel.FitToWindow();
-                return true;
-            case VirtualKey.Number1:
-            case VirtualKey.NumberPad1:
-                ViewModel.ActualPixels();
-                return true;
-            case (VirtualKey)187: // '=' / '+'
-            case VirtualKey.Add:
-                ViewModel.ZoomIn();
-                return true;
-            case (VirtualKey)189: // '-'
-            case VirtualKey.Subtract:
-                ViewModel.ZoomOut();
-                return true;
-            case (VirtualKey)219: // '['
-                ViewModel.ShiftActiveLayer(-1);
-                return true;
-            case (VirtualKey)221: // ']'
-                ViewModel.ShiftActiveLayer(1);
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private bool HandleStudioKey(VirtualKey key, bool shift, bool alt)
-    {
-        switch (key)
-        {
-            case VirtualKey.Space:
-                Studio.CanvasControl.OnModifierKeyDown(VirtualKey.Space);
-                return true;
-            case VirtualKey.R:
-                Studio.CanvasControl.OnModifierKeyDown(VirtualKey.R);
-                return true;
-            case VirtualKey.Escape:
-                return Studio.CanvasControl.HandleEscapeKey();
-            case VirtualKey.Enter:
-                if (ViewModel.HasFloatingTransform)
-                {
-                    ViewModel.ApplyTransform();
-                    return true;
-                }
-                return false;
-            case VirtualKey.Delete:
-            case VirtualKey.Back:
-                if (alt) ViewModel.FillForeground();
-                else ViewModel.ClearPixels();
-                return true;
-
-            // Tools
-            case VirtualKey.B: ViewModel.SelectTool(InkTool.Brush); return true;
-            case VirtualKey.E: ViewModel.SelectTool(InkTool.Eraser); return true;
-            case VirtualKey.S: ViewModel.SelectTool(InkTool.Smudge); return true;
-            case VirtualKey.K:
-                if (shift) ViewModel.ToggleWillowMode();
-                else ViewModel.SelectTool(InkTool.Willow);
-                return true;
-            case VirtualKey.G:
-                if (shift) ViewModel.SelectTool(ViewModel.ActiveFillTool == InkTool.Bucket ? InkTool.Gradient : InkTool.Bucket);
-                else ViewModel.SelectTool(ViewModel.ActiveFillTool);
-                return true;
-            case VirtualKey.I: ViewModel.SelectTool(InkTool.Picker); return true;
-            case VirtualKey.L: ViewModel.SelectTool(InkTool.Lasso); return true;
-            case VirtualKey.W: ViewModel.SelectTool(InkTool.Wand); return true;
-            case VirtualKey.V: ViewModel.SelectTool(InkTool.Move); return true;
-            case VirtualKey.Q: ViewModel.SelectTool(InkTool.Liquify); return true;
-            case VirtualKey.H: ViewModel.SelectTool(InkTool.Hand); return true;
-            case VirtualKey.Z: ViewModel.SelectTool(InkTool.Zoom); return true;
-
-            // Colors
-            case VirtualKey.X: ViewModel.SwapColors(); return true;
-            case VirtualKey.D: ViewModel.ResetColors(); return true;
-
-            // View orientation
-            case VirtualKey.F:
-                if (shift) ViewModel.FlipViewVertical();
-                else ViewModel.FlipViewHorizontal();
-                return true;
-            case (VirtualKey)188: // ','
-                ViewModel.RotateViewLeft15();
-                return true;
-            case (VirtualKey)190: // '.'
-                ViewModel.RotateViewRight15();
-                return true;
-            case (VirtualKey)220: // '\'
-                ViewModel.ResetViewOrientation();
-                return true;
-
-            // Alpha lock '/'
-            case (VirtualKey)191:
-                ViewModel.ToggleActiveAlphaLock();
-                return true;
-
-            // Brush size '[' / ']' and hardness Shift+[ / Shift+]
-            case (VirtualKey)219: // '['
-                if (shift) ViewModel.AdjustHardnessByDelta(-0.05f);
-                else ViewModel.AdjustBrushSizeBySteps(-1);
-                return true;
-            case (VirtualKey)221: // ']'
-                if (shift) ViewModel.AdjustHardnessByDelta(0.05f);
-                else ViewModel.AdjustBrushSizeBySteps(1);
-                return true;
-
-            // Opacity 1-9 / 0
-            case >= VirtualKey.Number0 and <= VirtualKey.Number9:
-            {
-                int digit = key - VirtualKey.Number0;
-                ViewModel.SetActiveToolOpacity(digit == 0 ? 1f : digit / 10f);
-                return true;
-            }
-
-            // Transform arrow nudge
-            case VirtualKey.Left:
-            case VirtualKey.Right:
-            case VirtualKey.Up:
-            case VirtualKey.Down:
-                return Studio.CanvasControl.HandleArrowNudge(key, shift);
-
-            default:
-                return false;
-        }
     }
 
     // ── Dialogs & File Pickers ───────────────────────────────────────────────
@@ -511,23 +275,12 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                ViewModel.CreateNewDocument(dialog.ResultSpec);
+                await ViewModel.CreateNewDocumentAsync(dialog.ResultSpec);
             }
         }
     }
 
-    private async void MenuPlaceImage_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var file = await RasterImagePicker.PickAsync(this);
-            if (file != null) ViewModel.PlaceImage(file.Path);
-        }
-        catch (Exception ex)
-        {
-            ViewModel.RaiseNotification($"无法添加图片：{ex.Message}");
-        }
-    }
+    private void MenuPlaceImage_Click(object sender, RoutedEventArgs e) => _ = ShowPlaceImagePickerAsync();
 
     private async Task ShowOpenFilePickerAsync()
     {
@@ -544,8 +297,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private Task ShowSaveAsPickerAsync() => ShowOutputPickerAsync(true);
+    private Task ShowSaveAsPickerAsync() => ShowSaveAsPickerWithResultAsync();
     private Task ShowExportDialogAsync() => ShowOutputPickerAsync(false);
+
+    private async Task<bool> ShowSaveAsPickerWithResultAsync()
+    {
+        bool saved = false;
+        var id = ViewModel.ActiveProjectId;
+        var path = ViewModel.ActiveFilePath;
+        await ViewModel.WithOutputPermissionAsync("另存这幅上锁的作品",
+            async verified => saved = await SaveAsAsync(id, path, verified));
+        return saved;
+    }
 
     private Task ShowOutputPickerAsync(bool saveAs)
     {
@@ -555,27 +318,29 @@ public sealed partial class MainWindow : Window
             verified => saveAs ? SaveAsAsync(id, path, verified) : ExportAsync(id, path, verified));
     }
 
-    private async Task SaveAsAsync(Guid? id, string? path, bool verified)
+    private async Task<bool> SaveAsAsync(Guid? id, string? path, bool verified)
     {
         var picker = new FileSavePicker { SuggestedFileName = ViewModel.DocumentTitle };
         InitializeWithWindow.Initialize(picker, SwapChainPanelInterop.GetWindowHandle(this));
         picker.FileTypeChoices.Add("砚绘画稿 (.inkstone)", [".inkstone"]);
         var file = await picker.PickSaveFileAsync();
-        if (file != null)
+        if (file == null || _windowClosed) return false;
+
+        string destination = file.Path;
+        bool written = await ViewModel.SaveDocumentAsAsync(id, path, verified, destination);
+        if (_windowClosed) return written;
+        if (written)
         {
-            if (ViewModel.WriteOutput(id, path, verified, file.Path, () => ViewModel.Session.SaveDocument(file.Path) == InkStatus.Ok))
-            {
-                ViewModel.ActiveProjectId = null;
-                ViewModel.ActiveFilePath = file.Path;
-                ViewModel.DocumentTitle = file.DisplayName;
-                ViewModel.SyncFromEngine();
-                ViewModel.RaiseNotification("画稿已保存");
-            }
-            else
-            {
-                ViewModel.RaiseNotification("画稿未能保存，请选择其他位置重试。");
-            }
+            ViewModel.ActiveProjectId = null;
+            ViewModel.ActiveFilePath = destination;
+            ViewModel.DocumentTitle = file.DisplayName;
+            ViewModel.SyncFromEngine();
+            ViewModel.RaiseNotification("画稿已保存");
+            return true;
         }
+
+        ViewModel.RaiseNotification("画稿未能保存，请选择其他位置重试。");
+        return false;
     }
 
     private async Task ExportAsync(Guid? id, string? path, bool verified)
@@ -661,34 +426,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ShowShortcutsDialogAsync()
-    {
-        var text =
-            "B 画笔    E 橡皮    S 涂抹    K 柳叶笔 (Shift+K 铺色/擦除)\n" +
-            "G 油漆桶/渐变 (Shift+G 切换)    I 吸管    L 套索    W 魔棒\n" +
-            "V 移动    Ctrl+T 自由变换    H 抓手    Z 缩放\n" +
-            "用缩放工具向上拖动放大，向下拖动缩小。点击放大，Alt+点击缩小。\n" +
-            "[ / ] 笔尖大小    Shift+[ / ] 硬度    1–9 / 0 不透明度\n" +
-            "按住 Alt 临时吸管    X 交换颜色    D 默认黑白\n" +
-            "空格+拖动 平移    按住 R+拖动 旋转画布    F / Shift+F 翻转视图\n" +
-            "精准触摸板：双指滑动平移，捏合缩放，双指转动旋转\n" +
-            ", / . 旋转 ±15°    \\ 重置视角    Ctrl+0 适合窗口    Ctrl+1 100%\n" +
-            "Ctrl+Z 撤销    Ctrl+Shift+Z 重做    Ctrl+S 保存\n" +
-            "Ctrl+Shift+N 新建图层    Ctrl+J 复制图层    Ctrl+G 建立组\n" +
-            "Ctrl+E 向下合并    Ctrl+Shift+E 合并可见    Ctrl+Alt+G 剪切蒙版    / 锁定透明\n" +
-            "Ctrl+Alt+I 切换检查器    Ctrl+Shift+B 笔刷库    Ctrl+Alt+B 笔刷参数\n" +
-            "Delete 清除像素    Alt+Delete 填充前景色    Enter 应用变换    Esc 取消";
-
-        var dialog = new ContentDialog
-        {
-            XamlRoot = WindowRootGrid.XamlRoot,
-            Title = "画室快捷键",
-            CloseButtonText = "关闭",
-            Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, LineHeight = 22 },
-        };
-        await dialog.ShowAsync();
-    }
-
     private void ToggleFullscreen()
     {
         _isFullscreen = !_isFullscreen;
@@ -699,7 +436,7 @@ public sealed partial class MainWindow : Window
     private async void GalleryToggle_Click(object sender, RoutedEventArgs e) => await ViewModel.ToggleGalleryAsync();
     private void Undo_Click(object sender, RoutedEventArgs e) => ViewModel.Undo();
     private void Redo_Click(object sender, RoutedEventArgs e) => ViewModel.Redo();
-    private void Save_Click(object sender, RoutedEventArgs e) => ViewModel.SaveDocument();
+    private void Save_Click(object sender, RoutedEventArgs e) => _ = ViewModel.SaveDocumentAsync();
     private void Export_Click(object sender, RoutedEventArgs e) => ViewModel.RequestExportDialog();
     private void InspectorToggle_Click(object sender, RoutedEventArgs e) => ViewModel.ToggleInspector();
 
@@ -728,7 +465,180 @@ public sealed partial class MainWindow : Window
     private void MenuOpenImport_Click(object sender, RoutedEventArgs e) => ViewModel.RequestOpenFileDialog();
     private void MenuCanvasProperties_Click(object sender, RoutedEventArgs e) => ViewModel.RequestCanvasPropertiesDialog();
     private void MenuSaveAs_Click(object sender, RoutedEventArgs e) => ViewModel.RequestSaveAsDialog();
-    private void MenuExit_Click(object sender, RoutedEventArgs e) => Close();
+    private void MenuExit_Click(object sender, RoutedEventArgs e) => _ = RequestCloseAsync();
+
+    // ── Unified Window Close Coordinator (Issues #10 & #11) ──────────────────
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        var decision = CloseFlowPolicy.EvaluateClose(
+            isDirtyOrTransforming: ViewModel.HasUnsavedChangesForClose(),
+            isRecovering: ViewModel.IsRecovering,
+            isSaveInProgress: ViewModel.IsSavingDocument,
+            forceClose: _forceClose);
+
+        if (decision == CloseFlowAction.AllowImmediateClose)
+        {
+            return;
+        }
+
+        // WinUI 3 AppWindow.Closing has no deferral; cancel synchronously before async save/dialogs.
+        args.Cancel = true;
+        _ = RequestCloseAsync();
+    }
+
+    private async Task RequestCloseAsync()
+    {
+        if (_windowClosed || _closePromptInProgress) return;
+        _closePromptInProgress = true;
+        try
+        {
+            int concurrentDirtyRetries = 0;
+            while (!_windowClosed)
+            {
+                if (ViewModel.IsSavingDocument)
+                {
+                    await ViewModel.WaitForPendingSaveAsync();
+                    if (_windowClosed) return;
+                }
+
+                var decision = CloseFlowPolicy.EvaluateClose(
+                    isDirtyOrTransforming: ViewModel.HasUnsavedChangesForClose(),
+                    isRecovering: ViewModel.IsRecovering,
+                    isSaveInProgress: ViewModel.IsSavingDocument,
+                    forceClose: _forceClose);
+
+                if (decision == CloseFlowAction.AllowImmediateClose)
+                {
+                    _forceClose = true;
+                    Close();
+                    return;
+                }
+
+                if (decision == CloseFlowAction.AwaitSaveAndReevaluate)
+                {
+                    continue;
+                }
+
+                if (decision == CloseFlowAction.PromptRecoveringClose)
+                {
+                    if (WindowRootGrid.XamlRoot == null) return;
+                    bool failed = ViewModel.HasRecoveryFailed;
+                    var recDialog = new ContentDialog
+                    {
+                        XamlRoot = WindowRootGrid.XamlRoot,
+                        Title = failed ? "显卡恢复失败" : "正在恢复画稿",
+                        Content = failed
+                            ? "显卡连接多次恢复失败。您可以重试恢复，或放弃未保存的更改并退出。"
+                            : "显卡连接重置后正在恢复画稿，请稍候；如果不想继续等待，也可以放弃更改并退出。",
+                        PrimaryButtonText = failed ? "重试恢复" : "继续等待",
+                        SecondaryButtonText = "放弃更改并退出",
+                        CloseButtonText = "取消",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+
+                    var recResult = await recDialog.ShowAsync();
+                    if (_windowClosed) return;
+
+                    if (recResult == ContentDialogResult.Secondary)
+                    {
+                        ViewModel.DiscardUnsavedChangesForClose();
+                        _forceClose = true;
+                        Close();
+                        return;
+                    }
+                    if (failed && recResult == ContentDialogResult.Primary)
+                    {
+                        if (ViewModel.RetryDeviceRecovery()) continue;
+                        return;
+                    }
+                    return;
+                }
+
+                // SaveThenCloseOrPrompt
+                bool saved = await ViewModel.SaveDocumentSilentAsync();
+                if (_windowClosed) return;
+                if (saved)
+                {
+                    if (!ViewModel.HasUnsavedChangesForClose())
+                    {
+                        _forceClose = true;
+                        Close();
+                        return;
+                    }
+                    if (concurrentDirtyRetries++ < 2)
+                    {
+                        continue;
+                    }
+                }
+
+                if (WindowRootGrid.XamlRoot == null) return;
+                bool choseSaveAs = false;
+                var saveAsButton = new Button
+                {
+                    Content = "选择其他位置另存为…",
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                };
+                var contentPanel = new StackPanel { Spacing = 10 };
+                contentPanel.Children.Add(new TextBlock
+                {
+                    Text = "退出前未能保存当前画稿。您可以重试保存、另存到其他位置，或放弃未保存的更改并退出。",
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                contentPanel.Children.Add(saveAsButton);
+
+                var saveFailedDialog = new ContentDialog
+                {
+                    XamlRoot = WindowRootGrid.XamlRoot,
+                    Title = "无法保存画稿",
+                    Content = contentPanel,
+                    PrimaryButtonText = "重试保存",
+                    SecondaryButtonText = "放弃更改并退出",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                saveAsButton.Click += (_, _) =>
+                {
+                    choseSaveAs = true;
+                    saveFailedDialog.Hide();
+                };
+
+                var result = await saveFailedDialog.ShowAsync();
+                if (_windowClosed) return;
+
+                if (choseSaveAs)
+                {
+                    bool savedAs = await ShowSaveAsPickerWithResultAsync();
+                    if (_windowClosed) return;
+                    if (savedAs && !ViewModel.HasUnsavedChangesForClose())
+                    {
+                        _forceClose = true;
+                        Close();
+                        return;
+                    }
+                    continue;
+                }
+
+                if (result == ContentDialogResult.Primary)
+                {
+                    continue;
+                }
+
+                if (result == ContentDialogResult.Secondary)
+                {
+                    ViewModel.DiscardUnsavedChangesForClose();
+                    _forceClose = true;
+                    Close();
+                    return;
+                }
+
+                return;
+            }
+        }
+        finally
+        {
+            _closePromptInProgress = false;
+        }
+    }
 
     private void MenuCut_Click(object sender, RoutedEventArgs e) => ViewModel.CutToClipboard();
     private void MenuCopy_Click(object sender, RoutedEventArgs e) => ViewModel.CopyToClipboard();
@@ -821,6 +731,8 @@ public sealed partial class MainWindow : Window
         {
             WindowRootGrid.RequestedTheme = theme;
             _referenceImage?.UpdateTheme(theme);
+            UpdateShortcutManagerTheme(theme);
+            UpdateWhatsNewTheme(theme);
             ApplyTitleBarCaptionColors();
         }
     }
@@ -885,7 +797,6 @@ public sealed partial class MainWindow : Window
         {
             await Studio.SetPenCompatibilityAsync(enable, this, StudioMenuBar);
             if (_windowClosed) return;
-            ViewModel.Session.SetBackgroundUndo(enable);
             if (save)
             {
                 try
@@ -910,15 +821,7 @@ public sealed partial class MainWindow : Window
                 try { await Studio.SetPenCompatibilityAsync(previous, this, StudioMenuBar); }
                 catch (Exception restoreError)
                 {
-                    // Native setup falls back to WinUI on failure. Match the archive
-                    // policy to the receiver that actually survived the rollback.
                     if (_windowClosed) return;
-                    try { ViewModel.Session.SetBackgroundUndo(Studio.CanvasControl.PenCompatibilityEnabled); }
-                    catch (Exception archiveError)
-                    {
-                        Studio.CanvasControl.ShowToast("恢复撤销归档时失败：" + archiveError.Message);
-                        return;
-                    }
                     Studio.CanvasControl.ShowToast("恢复笔输入时失败：" + restoreError.Message);
                     return;
                 }

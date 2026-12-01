@@ -675,12 +675,56 @@ impl Tool {
         }
     }
 
+    pub fn is_brush_stroke(self) -> bool {
+        matches!(self, Self::Brush | Self::Eraser)
+    }
+
     pub fn is_fill_tool(self) -> bool {
         matches!(self, Self::Bucket | Self::Gradient)
     }
 
     pub fn has_selection_commands(self) -> bool {
         matches!(self, Self::Lasso | Self::Wand)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(i32)]
+pub enum TransparentSlot {
+    #[default]
+    None = 0,
+    Foreground = 1,
+    Background = 2,
+}
+
+impl TransparentSlot {
+    pub fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::None),
+            1 => Some(Self::Foreground),
+            2 => Some(Self::Background),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[repr(i32)]
+pub enum EyedropperSampleSource {
+    #[default]
+    AllLayers = 0,
+    CurrentLayer = 1,
+}
+
+impl EyedropperSampleSource {
+    pub fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::AllLayers),
+            1 => Some(Self::CurrentLayer),
+            _ => None,
+        }
     }
 }
 
@@ -1012,9 +1056,12 @@ impl EraserSettings {
 
     pub fn applying_to(&self, settings: &BrushSettings) -> BrushSettings {
         let mut out = settings.clone();
+        let profile = self.to_eraser_profile();
+        out.brush = BrushFamily::Hard;
         out.size = clamp_f32(self.size, 1.0, 512.0);
         out.opacity = clamp_f32(self.opacity, 0.0, 1.0);
-        out.eraser_profile = self.to_eraser_profile();
+        out.profiles[BrushFamily::Hard as usize] = profile;
+        out.eraser_profile = profile;
         out
     }
 }
@@ -1117,12 +1164,13 @@ impl BrushSettings {
     }
 
     #[inline]
-    pub fn stroke_profile(&self, tool: Tool) -> BrushProfile {
-        if tool == Tool::Eraser {
-            self.eraser_profile
-        } else {
-            self.profile()
-        }
+    pub fn stroke_profile(&self, _tool: Tool) -> BrushProfile {
+        self.profile()
+    }
+
+    /// Default brush-library eraser recipe (`hard-round`, size 52, flow 0.94, hardness 1.0).
+    pub fn default_eraser_settings() -> Self {
+        EraserSettings::default().applying_to(&Self::default())
     }
 }
 

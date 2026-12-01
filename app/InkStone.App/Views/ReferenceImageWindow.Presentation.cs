@@ -7,6 +7,10 @@ namespace InkStone.App.Views;
 
 public sealed partial class ReferenceImageWindow
 {
+    private ThemeSettings? _themeSettings;
+    private bool _themeSettingsSubscribed;
+    private bool _chromeClosed;
+
     private void InitializeReferenceChrome()
     {
         ExtendsContentIntoTitleBar = true;
@@ -18,13 +22,44 @@ public sealed partial class ReferenceImageWindow
         SetTitleBar(ReferenceTitleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
 
-        var themeSettings = ThemeSettings.CreateForWindowId(AppWindow.Id);
-        void ApplyColors() => MainWindow.ApplyCaptionColors(AppWindow.TitleBar, Root.ActualTheme, themeSettings.HighContrast);
-        void OnSystemThemeChanged(ThemeSettings sender, object args) => DispatcherQueue.TryEnqueue(ApplyColors);
-        themeSettings.Changed += OnSystemThemeChanged;
-        Root.ActualThemeChanged += (_, _) => ApplyColors();
-        Closed += (_, _) => themeSettings.Changed -= OnSystemThemeChanged;
-        ApplyColors();
+        _themeSettings = ThemeSettings.CreateForWindowId(AppWindow.Id);
+        _themeSettings.Changed += OnSystemThemeChanged;
+        _themeSettingsSubscribed = true;
+        Root.ActualThemeChanged += OnReferenceActualThemeChanged;
+        AppWindow.Destroying += OnReferenceAppWindowDestroying;
+        Closed += OnReferenceChromeClosed;
+        ApplyReferenceCaptionColors();
+    }
+
+    private void OnSystemThemeChanged(ThemeSettings sender, object args) =>
+        DispatcherQueue.TryEnqueue(ApplyReferenceCaptionColors);
+
+    private void OnReferenceActualThemeChanged(FrameworkElement sender, object args) =>
+        ApplyReferenceCaptionColors();
+
+    private void ApplyReferenceCaptionColors()
+    {
+        if (_chromeClosed || _themeSettings == null) return;
+        MainWindow.ApplyCaptionColors(AppWindow.TitleBar, Root.ActualTheme, _themeSettings.HighContrast);
+    }
+
+    private void OnReferenceAppWindowDestroying(AppWindow sender, object args) =>
+        DetachReferenceThemeSettings();
+
+    private void DetachReferenceThemeSettings()
+    {
+        if (!_themeSettingsSubscribed) return;
+        _themeSettingsSubscribed = false;
+        if (_themeSettings != null)
+        {
+            _themeSettings.Changed -= OnSystemThemeChanged;
+        }
+    }
+
+    private void OnReferenceChromeClosed(object sender, WindowEventArgs args)
+    {
+        _chromeClosed = true;
+        Root.ActualThemeChanged -= OnReferenceActualThemeChanged;
     }
 
     private void ResetImageView()

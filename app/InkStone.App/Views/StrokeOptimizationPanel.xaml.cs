@@ -21,6 +21,7 @@ public sealed partial class StrokeOptimizationPanel : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _viewModel.PropertyChanged -= OnProfileChanged;
         _viewModel.PropertyChanged += OnProfileChanged;
         SyncFromProfile();
     }
@@ -30,12 +31,18 @@ public sealed partial class StrokeOptimizationPanel : UserControl
 
     private void OnProfileChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(StudioViewModel.BrushProfile)) SyncFromProfile();
+        if (e.PropertyName is nameof(StudioViewModel.BrushProfile)
+            or nameof(StudioViewModel.ActiveTool)
+            or nameof(StudioViewModel.StrokeOptimizationHeaderTitle))
+        {
+            SyncFromProfile();
+        }
     }
 
     private void SyncFromProfile()
     {
         _syncing = true;
+        HeaderTitleText.Text = _viewModel.StrokeOptimizationHeaderTitle;
         var p = _viewModel.BrushProfile;
         SmoothingCheck.IsChecked = SmoothingSlider.IsEnabled = p.Smoothing > 0;
         if (SmoothingSlider.IsEnabled) SmoothingSlider.Value = p.Smoothing * 100.0;

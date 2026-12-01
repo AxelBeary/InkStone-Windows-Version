@@ -24,7 +24,7 @@ pub struct SoftTex {
 impl SoftTex {
     fn new(width: u32, height: u32, format: GpuFormat) -> Self {
         let channels = match format {
-            GpuFormat::R8Unorm | GpuFormat::R16Float => 1,
+            GpuFormat::R8Unorm | GpuFormat::R16Float | GpuFormat::R32Float => 1,
             GpuFormat::Rg32Float => 2,
             _ => 4,
         };
@@ -55,7 +55,7 @@ impl SoftTex {
     fn read_r(&self, x: u32, y: u32) -> f32 {
         let d = self.data.lock();
         let stride = match self.format {
-            GpuFormat::R8Unorm | GpuFormat::R16Float => 1,
+            GpuFormat::R8Unorm | GpuFormat::R16Float | GpuFormat::R32Float => 1,
             GpuFormat::Rg32Float => 2,
             _ => 4,
         };
@@ -118,6 +118,260 @@ fn liquify_cubic(q: [f32; 2], read: impl Fn(i32, i32) -> [f32; 4]) -> [f32; 4] {
         result[2].clamp(low[2], high[2]).clamp(0.0, alpha),
         alpha,
     ]
+}
+
+#[inline]
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline]
+fn smoothstep_cpu(e0: f32, e1: f32, x: f32) -> f32 {
+    let denom = e1 - e0;
+    let t = if denom.abs() < 1e-12 {
+        if x >= e1 { 1.0 } else { 0.0 }
+    } else {
+        clamp_f32((x - e0) / denom, 0.0, 1.0)
+    };
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+fn hash2_cpu(px: u32, py: u32) -> u32 {
+    let mut h = px.wrapping_mul(1597334677u32) ^ py.wrapping_mul(3812015801u32);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb352du32);
+    h ^= h >> 15;
+    h
+}
+
+#[inline]
+fn noise_cpu(px: u32, py: u32) -> f32 {
+    ((hash2_cpu(px, py) & 65535u32) as f32) / 65535.0
+}
+
+fn paper_tooth_cpu(px: f32, py: f32, grain_scale: f32) -> f32 {
+    let paper_x = (px * 0.94 + py * 0.34) * (0.55 * grain_scale);
+    let paper_y = (px * -0.34 + py * 0.94) * (0.55 * grain_scale);
+    let fx = paper_x.floor();
+    let fy = paper_y.floor();
+    let cx = (fx as i32) as u32;
+    let cy = (fy as i32) as u32;
+    let uvx = smoothstep_cpu(0.0, 1.0, paper_x - fx);
+    let uvy = smoothstep_cpu(0.0, 1.0, paper_y - fy);
+    let top = lerp_f32(noise_cpu(cx, cy), noise_cpu(cx.wrapping_add(1), cy), uvx);
+    let bottom = lerp_f32(
+        noise_cpu(cx, cy.wrapping_add(1)),
+        noise_cpu(cx.wrapping_add(1), cy.wrapping_add(1)),
+        uvx,
+    );
+    lerp_f32(top, bottom, uvy)
+}
+
+fn grain_deposit_cpu(dab: &Dab, pixel_x: u32, pixel_y: u32, tooth: f32) -> f32 {
+    let phase_x = dab.grain_phase & 65535u32;
+    let phase_y = dab.grain_phase >> 16;
+    let pressure = clamp_f32(dab.shape[3], 0.0, 1.0);
+    let cutoff = lerp_f32(0.68, 0.12, pressure) + (0.5 - tooth) * 0.43;
+    let particles = smoothstep_cpu(
+        cutoff,
+        cutoff + 0.34,
+        noise_cpu(pixel_x.wrapping_add(phase_x), pixel_y.wrapping_add(phase_y)),
+    );
+    let contact = lerp_f32(
+        0.24 + 0.42 * pressure,
+        1.0,
+        smoothstep_cpu(0.25, 0.75, tooth),
+    );
+    let packing = 0.66 * smoothstep_cpu(0.78, 1.0, pressure);
+    lerp_f32(particles * contact, 1.0, packing)
+}
+
+fn bristle_noise_cpu(position: f32, seed: u32) -> f32 {
+    let base = position.floor();
+    let f = position - base;
+    let cell = (base as i32) as u32;
+    lerp_f32(
+        noise_cpu(cell, seed),
+        noise_cpu(cell.wrapping_add(1), seed),
+        f * f * (3.0 - 2.0 * f),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bristle_tip_cpu(
+    dab: &Dab,
+    delta: [f32; 2],
+    tip_axis: [f32; 2],
+    uv: [f32; 2],
+    n: f32,
+    minor_radius: f32,
+    hardness: f32,
+) -> f32 {
+    let r = dab.shape[2];
+    let mut hull = lerp_f32(uv[0].abs().max(uv[1].abs()), n, 0.43);
+    if hull > 1.11 + 0.6 / r {
+        return 0.0;
+    }
+    let pressure = clamp_f32(dab.shape[3], 0.0, 1.0);
+    let travel_axis = [dab.bristle_direction.cos(), dab.bristle_direction.sin()];
+    let travel_normal = [-travel_axis[1], travel_axis[0]];
+    let proj_x = (travel_normal[0] * tip_axis[0] + travel_normal[1] * tip_axis[1]) * r;
+    let proj_y = (travel_axis[0] * tip_axis[0] + travel_axis[1] * tip_axis[1]) * minor_radius;
+    let contact_width = proj_x.hypot(proj_y);
+    let detail = smoothstep_cpu(2.0, 8.0, contact_width);
+    let mut contact = 0.32 + 0.56 * pressure;
+    if detail > 0.0 {
+        let seed = dab.grain_phase;
+        let along = dab.bristle_travel + (delta[0] * travel_axis[0] + delta[1] * travel_axis[1]) / r;
+        let transverse = (delta[0] * travel_normal[0] + delta[1] * travel_normal[1]) / contact_width;
+        let flex = (bristle_noise_cpu(along * 0.64, seed) - 0.5) * (0.27 - 0.10 * pressure);
+        let slip = (bristle_noise_cpu(along * 0.48 + transverse * 2.7, seed ^ 0xa1113ba7u32) - 0.5)
+            * (0.26 - 0.08 * pressure);
+        let across = transverse + flex * (0.85 + 0.56 * transverse) + slip;
+        let bundle = bristle_noise_cpu(across * 4.6, seed ^ 0x647071d5u32);
+        let fibers = bristle_noise_cpu(across * 13.0, seed ^ 0x1edc6f41u32);
+        let breaks = bristle_noise_cpu(along * 1.25 + across * 4.8, seed ^ 0xa511e9b3u32);
+        let contact_height = 0.45 * bundle + 0.30 * fibers + 0.25 * breaks;
+        let touching = smoothstep_cpu(0.50 - 0.24 * pressure, 0.75 - 0.18 * pressure, contact_height);
+        let loaded = 0.035 + 0.19 * pressure * pressure;
+        contact = lerp_f32(contact, lerp_f32(loaded, 1.0, touching), detail);
+        hull += detail * (0.17 * (0.52 - bundle) + 0.09 * (0.55 - breaks));
+    }
+    let edge = 1.0 - smoothstep_cpu(hardness * (1.0 - 0.72 / r).max(0.0), 1.0 + 0.48 / r, hull);
+    dab.dynamics[2] * edge * contact
+}
+
+fn rounded_triangle_distance_cpu(p: [f32; 2]) -> (f32, [f32; 2]) {
+    const VERTICES: [[f32; 2]; 3] = [[-0.83, 0.55], [0.84, 0.39], [0.25, -0.71]];
+    let mut dist_sq = 4.0f32;
+    let mut inside = true;
+    let mut nearest_delta = [0.0f32; 2];
+    let mut nearest_edge_normal = [0.0f32, 1.0f32];
+    for i in 0..3 {
+        let offset = [p[0] - VERTICES[i][0], p[1] - VERTICES[i][1]];
+        let next = VERTICES[(i + 1) % 3];
+        let edge = [next[0] - VERTICES[i][0], next[1] - VERTICES[i][1]];
+        let t = clamp_f32(
+            (offset[0] * edge[0] + offset[1] * edge[1]) / (edge[0] * edge[0] + edge[1] * edge[1]),
+            0.0,
+            1.0,
+        );
+        let delta = [offset[0] - edge[0] * t, offset[1] - edge[1] * t];
+        let sq = delta[0] * delta[0] + delta[1] * delta[1];
+        if sq < dist_sq {
+            dist_sq = sq;
+            nearest_delta = delta;
+            nearest_edge_normal = [-edge[1], edge[0]];
+        }
+        inside = inside && (edge[0] * offset[1] - edge[1] * offset[0] <= 0.0);
+    }
+    let dist = dist_sq.sqrt();
+    let normal = if dist > 1e-5 {
+        [nearest_delta[0] / dist, nearest_delta[1] / dist]
+    } else {
+        let len = nearest_edge_normal[0].hypot(nearest_edge_normal[1]).max(1e-6);
+        [nearest_edge_normal[0] / len, nearest_edge_normal[1] / len]
+    };
+    ((if inside { -1.0 } else { 1.0 }) * dist - 0.11, normal)
+}
+
+fn tip_cpu(
+    dab: &Dab,
+    px: f32,
+    py: f32,
+    brush: u32,
+    fallback_hardness: f32,
+    grain_intensity: f32,
+    tooth: f32,
+) -> f32 {
+    let r = dab.shape[2];
+    let delta = [px - dab.shape[0], py - dab.shape[1]];
+    let bound = r * 1.35 + 1.0;
+    if delta[0].abs() > bound || delta[1].abs() > bound {
+        return 0.0;
+    }
+    let a = dab.dynamics[0];
+    let axis = [a.cos(), a.sin()];
+    let local = [
+        delta[0] * axis[0] + delta[1] * axis[1],
+        delta[0] * -axis[1] + delta[1] * axis[0],
+    ];
+    let minor_radius = (r * dab.dynamics[1]).max(0.10 * r).max(0.46);
+    let uv = [local[0] / r, local[1] / minor_radius];
+    let n = uv[0].hypot(uv[1]);
+    let edge = 1.0 - smoothstep_cpu((1.0 - 0.72 / r).max(0.0), 1.0 + 0.48 / r, n);
+    let h = clamp_f32(if dab.dynamics[3] > 0.0 { dab.dynamics[3] } else { fallback_hardness }, 0.0, 1.0);
+    let f = dab.dynamics[2];
+    match brush {
+        1 => {
+            let qx = uv[0].abs() - 0.76;
+            let qy = uv[1].abs() - 0.76;
+            let dist = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) + 0.76;
+            let flat_edge =
+                1.0 - smoothstep_cpu(h * (1.0 - 0.72 / r).max(0.0), 1.0 + 0.48 / r, dist);
+            flat_edge * f
+        }
+        2 => bristle_tip_cpu(dab, delta, axis, uv, n, minor_radius, h),
+        3 => {
+            let edge_limit = 1.0 + 0.48 / r;
+            if n >= edge_limit {
+                return 0.0;
+            }
+            let h_edge = 1.0 - smoothstep_cpu(h * (1.0 - 0.72 / r).max(0.0), edge_limit, n);
+            let deposit = f * h_edge * (1.0 - 0.30 * clamp_f32(n * n, 0.0, 1.0));
+            if grain_intensity <= 0.0 {
+                return deposit;
+            }
+            let pix_x = px.max(0.0) as u32;
+            let pix_y = py.max(0.0) as u32;
+            deposit * lerp_f32(1.0, grain_deposit_cpu(dab, pix_x, pix_y, tooth), grain_intensity)
+        }
+        4 => {
+            if uv[0].abs() > 0.95 + 0.62 / r || uv[1].abs() > 0.82 + 0.62 / minor_radius {
+                return 0.0;
+            }
+            let (dist, normal) = rounded_triangle_distance_cpu(uv);
+            let pixel = 0.62 * (normal[0] / r).hypot(normal[1] / minor_radius);
+            f * (1.0 - smoothstep_cpu(-pixel - (1.0 - h) * 0.40, pixel, dist))
+        }
+        _ => {
+            if h >= 0.99 {
+                return edge * f;
+            }
+            let gauss = ((-4.3 * n * n).exp() - 0.01357).max(0.0) / 0.98643 * edge;
+            let soft_edge =
+                1.0 - smoothstep_cpu(h * (1.0 - 0.72 / r).max(0.0), 1.0 + 0.48 / r, n);
+            lerp_f32(gauss, soft_edge, h) * f
+        }
+    }
+}
+
+fn dither_paint_cpu(color: [f32; 4], doc_x: i32, doc_y: i32, flags: u32) -> [f32; 4] {
+    let bits = hash2_cpu(doc_x as u32, doc_y as u32);
+    let locked = (flags & 1) != 0;
+    let mut alpha = color[3];
+    let mut rgb = [color[0], color[1], color[2]];
+    if !locked && alpha > 0.0 && alpha < 1.0 {
+        let offset = (((bits & 4095) as f32 + 0.5) / 4096.0 - 0.5) / 255.0;
+        let quantized = (clamp_f32(alpha + offset, 0.0, 1.0) * 255.0 + 0.5).floor() / 255.0;
+        let scale = quantized / alpha;
+        rgb[0] *= scale;
+        rgb[1] *= scale;
+        rgb[2] *= scale;
+        alpha = quantized;
+    }
+    if alpha > 0.0 {
+        let color_offset = ((((bits >> 12) & 4095) as f32 + 0.5) / 4096.0 - 0.5) / 255.0;
+        let lo = 1e-5;
+        let hi = alpha - 1e-5;
+        for c in &mut rgb {
+            if *c > lo && *c < hi {
+                *c = clamp_f32(*c + color_offset, 0.0, alpha);
+            }
+        }
+    }
+    [rgb[0], rgb[1], rgb[2], alpha]
 }
 
 fn apply_paint_cpu(old: [f32; 4], ink: [f32; 3], cov: f32, flags: u32) -> [f32; 4] {
@@ -403,7 +657,7 @@ impl GpuBackend for SoftwareGpu {
         let s = src.data.lock().clone();
         let mut d = dst.data.lock();
         let ch = match dst.format {
-            GpuFormat::R8Unorm | GpuFormat::R16Float => 1,
+            GpuFormat::R8Unorm | GpuFormat::R16Float | GpuFormat::R32Float => 1,
             GpuFormat::Rg32Float => 2,
             _ => 4,
         };
@@ -420,7 +674,7 @@ impl GpuBackend for SoftwareGpu {
     fn fill_tex(&self, _batch: &mut Self::Batch, dst: &Self::Texture, color: [f32; 4]) {
         let mut d = dst.data.lock();
         match dst.format {
-            GpuFormat::R8Unorm | GpuFormat::R16Float => {
+            GpuFormat::R8Unorm | GpuFormat::R16Float | GpuFormat::R32Float => {
                 d.fill(color[0]);
             }
             GpuFormat::Rg32Float => {
@@ -448,6 +702,10 @@ impl GpuBackend for SoftwareGpu {
         params: &PaintGpu,
         dabs: &[Dab],
     ) {
+        let brush = params.flags[0];
+        let fallback_hardness = params.controls[2];
+        let grain_intensity = clamp_f32(params.grain[0], 0.0, 1.0);
+        let grain_scale = params.grain[1];
         for ty in 0..region.area[3] {
             for tx in 0..region.area[2] {
                 let px = region.area[0] + tx;
@@ -464,16 +722,17 @@ impl GpuBackend for SoftwareGpu {
                 }
                 let pxf = doc_x as f32 + 0.5;
                 let pyf = doc_y as f32 + 0.5;
+                let tooth = if brush == 3 && grain_intensity > 0.0 {
+                    paper_tooth_cpu(pxf, pyf, grain_scale)
+                } else {
+                    0.0
+                };
                 let prev = coverage.read_r(px, py);
                 let mut acc = prev;
                 if (params.flags[3] & 8) != 0 {
                     for dab in dabs {
-                        let dist = (pxf - dab.shape[0]).hypot(pyf - dab.shape[1]);
-                        let r = dab.shape[2].max(0.5);
-                        if dist <= r {
-                            let dep = dab.dynamics[2] * (1.0 - (dist / r).powi(4)).clamp(0.0, 1.0);
-                            acc += (clamp_f32(dab.shape[3], 0.0, 1.0) - acc).max(0.0) * dep;
-                        }
+                        let dep = tip_cpu(dab, pxf, pyf, brush, fallback_hardness, grain_intensity, tooth);
+                        acc += (clamp_f32(dab.shape[3], 0.0, 1.0) - acc).max(0.0) * dep;
                     }
                     if acc == prev {
                         continue;
@@ -481,12 +740,7 @@ impl GpuBackend for SoftwareGpu {
                 } else {
                     let mut left = 1.0f32;
                     for dab in dabs {
-                        let dist = (pxf - dab.shape[0]).hypot(pyf - dab.shape[1]);
-                        let r = dab.shape[2].max(0.5);
-                        if dist <= r {
-                            let dep = dab.dynamics[2] * (1.0 - (dist / r).powi(4)).clamp(0.0, 1.0);
-                            left *= 1.0 - dep;
-                        }
+                        left *= 1.0 - tip_cpu(dab, pxf, pyf, brush, fallback_hardness, grain_intensity, tooth);
                     }
                     if left >= 1.0 {
                         continue;
@@ -496,12 +750,15 @@ impl GpuBackend for SoftwareGpu {
                 coverage.write_r(px, py, acc);
                 let a = clamp_f32(acc * params.controls[0] * mask, 0.0, 1.0);
                 let old = original.read_rgba(px, py);
-                let out = apply_paint_cpu(
+                let mut out = apply_paint_cpu(
                     old,
                     [params.color[0], params.color[1], params.color[2]],
                     a,
                     params.flags[3],
                 );
+                if fallback_hardness < 0.99 && a > 0.0 && (params.flags[3] & 3) != 3 {
+                    out = dither_paint_cpu(out, doc_x, doc_y, params.flags[3]);
+                }
                 dst.write_rgba(px, py, out);
             }
         }

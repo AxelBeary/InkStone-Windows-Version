@@ -27,13 +27,15 @@ pub use engine::{DocumentSummary, Engine, StrokeState};
 pub use error::{InkError, InkResult};
 pub use gpu_backend::{GpuBackend, GpuFormat, PresentFrameDesc, SelectionOverlayDesc};
 pub use gradient::{ColorGradient, GradientOperation, GradientPreset, GradientShape, GradientStop};
+pub use io_bridge::painting_to_io_document;
 pub use selection::{expand_mask, feather_mask, lasso_rasterize, wand_select, MaskArchiveInfo, PixelMask};
 pub use software_gpu::SoftwareGpu;
 pub use types::{
     Affine2D, Blend, BrushFamily, BrushProfile, BrushSettings, BrushTipShape, CanvasColorSpace,
-    CharcoalGrain, Dab, EraserSettings, LayerInfo, LayerKind, LayerMaskSource, MaskOp, PaintGpu,
-    PointF, RectF, RegionGpu, Sample, TileKey, Tool, ViewGpu, Viewport, WandOptions, WarpGpu,
-    WillowMode, MAX_CANVAS_SIDE, TILE_BYTES, TILE_SIDE, TILE_SIDE_U32,
+    CharcoalGrain, Dab, EraserSettings, EyedropperSampleSource, LayerInfo, LayerKind,
+    LayerMaskSource, MaskOp, PaintGpu, PointF, RectF, RegionGpu, Sample, TileKey, Tool,
+    TransparentSlot, ViewGpu, Viewport, WandOptions, WarpGpu, WillowMode, MAX_CANVAS_SIDE,
+    TILE_BYTES, TILE_SIDE, TILE_SIDE_U32,
 };
 pub use undo::{
     HistoryContents, HistoryEntry, Snapshot, UndoArchive, UndoArchiveBudget, UndoArchiveStore,

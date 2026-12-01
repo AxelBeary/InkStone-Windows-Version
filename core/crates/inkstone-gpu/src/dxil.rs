@@ -1,5 +1,6 @@
 pub const FILL_TEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fillTex.dxil"));
 pub const FILL_RG32F: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fillRg32f.dxil"));
+pub const FILL_R: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fillR.dxil"));
 pub const PAINT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/paint.dxil"));
 pub const PAINT_PINGPONG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/paint_pingpong.dxil"));
 pub const PAINT_WILLOW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/paintWillow.dxil"));

@@ -36,6 +36,8 @@ public sealed partial class CanvasControl : UserControl
         Lasso,
         Transform,
         Wand,
+        ResizeBrush,
+        ResizeReleased,
     }
 
     private static readonly Lazy<InputCursor?> TransparentPenCursor = new(TransparentCursor.TryCreate);
@@ -132,6 +134,7 @@ public sealed partial class CanvasControl : UserControl
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        LostFocus += OnCanvasLostFocus;
         ActualThemeChanged += OnActualThemeChanged;
 
         SurfacePanel.SizeChanged += OnSurfaceSizeChanged;
@@ -220,6 +223,8 @@ public sealed partial class CanvasControl : UserControl
         _viewModel.ResetOrientationRequested += OnResetOrientationRequested;
         _viewModel.NotificationRaised += ShowToast;
         _viewModel.StateSynced += OnViewModelStateSynced;
+        _viewModel.CursorOverlayInvalidated += OnCursorOverlayInvalidated;
+        _viewModel.InteractiveTipResized += OnCursorOverlayInvalidated;
     }
 
     private void UnhookViewModel()
@@ -237,12 +242,15 @@ public sealed partial class CanvasControl : UserControl
         _viewModel.ResetOrientationRequested -= OnResetOrientationRequested;
         _viewModel.NotificationRaised -= ShowToast;
         _viewModel.StateSynced -= OnViewModelStateSynced;
+        _viewModel.CursorOverlayInvalidated -= OnCursorOverlayInvalidated;
+        _viewModel.InteractiveTipResized -= OnCursorOverlayInvalidated;
     }
 
     private void OnDeviceLost()
     {
         SuspendPenInput();
         _isPanelAttached = false;
+        CancelRenderRetry(resetBackoff: true);
         StopFrameCallbacks();
         CancelActiveGesture();
         ClearPointerHover();
@@ -259,12 +267,20 @@ public sealed partial class CanvasControl : UserControl
     {
         if (_gesture == GestureState.Liquify && !_viewModel!.Session.IsLiquifying())
             FinishLiquify(commit: false);
-        if (_viewModel?.IsGalleryVisible != false) ClearPointerHover();
+        if (_viewModel?.IsGalleryVisible != false)
+        {
+            CancelRenderRetry(resetBackoff: true);
+            ClearPointerHover();
+        }
         if (_wand != null && _viewModel is not { ActiveTool: InkTool.Wand, IsGalleryVisible: false })
             CancelActiveGesture();
         UpdateAntsTimer();
         RefreshTransformOverlay();
         RefreshCursorOverlay();
+        if (_gesture == GestureState.Pick && _hoverPoint is { } pickHover)
+        {
+            SampleColorAt(ViewToDoc(pickHover.Position), pickHover.Position, forceSample: true);
+        }
         RequestFrame();
     }
 
@@ -278,6 +294,7 @@ public sealed partial class CanvasControl : UserControl
     // ── Lifecycle & G-Sync-Safe D3D12 Presentation ───────────────────────────
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _overlay.Attach();
         EnsurePanelAttached();
         FitToWindow();
         UpdateAntsTimer();
@@ -309,6 +326,7 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _overlay.Detach();
         SuspendPenInput();
         ClearPointerHover();
         CancelActiveGesture();
@@ -319,6 +337,7 @@ public sealed partial class CanvasControl : UserControl
         _antsTimer.Stop();
         _airbrushTimer.Stop();
         _toastTimer.Stop();
+        CancelRenderRetry(resetBackoff: true);
         StopFrameCallbacks();
         if (_isPanelAttached && _viewModel != null)
         {
@@ -329,6 +348,7 @@ public sealed partial class CanvasControl : UserControl
 
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
+        _overlay.RefreshSystemBrushes();
         QueueViewportUpdate();
     }
 
@@ -364,6 +384,7 @@ public sealed partial class CanvasControl : UserControl
         if (_isRenderingHooked || !IsLoaded || !_isPanelAttached ||
             _viewModel is not { IsGalleryVisible: false } viewModel ||
             (!_viewportUpdatePending && !viewModel.Session.IsPresentDirty())) return;
+        CancelRenderRetry(resetBackoff: false);
         CompositionTarget.Rendering += OnCompositionTargetRendering;
         _isRenderingHooked = true;
     }
@@ -386,10 +407,21 @@ public sealed partial class CanvasControl : UserControl
             }
 
             var session = viewModel.Session;
-            if (session.IsPresentDirty() && session.RenderIfDirty(out bool presented) == InkStatus.Ok)
+            if (session.IsPresentDirty())
             {
-                if (presented) OnPenFramePresented();
-                if (session.IsPresentDirty()) return; // DXGI is busy; retry on the next composition tick.
+                InkStatus status = session.RenderIfDirty(out bool presented);
+                if (status == InkStatus.Ok)
+                {
+                    CancelRenderRetry(resetBackoff: true);
+                    if (presented) OnPenFramePresented();
+                    if (session.IsPresentDirty()) return; // DXGI is busy; retry on the next composition tick.
+                }
+                else
+                {
+                    StopFrameCallbacks();
+                    ScheduleRenderRetry(status);
+                    return;
+                }
             }
             if (_viewportUpdatePending) return;
         }
@@ -466,7 +498,7 @@ public sealed partial class CanvasControl : UserControl
     private void OnAirbrushTick(object? sender, object e)
     {
         if (_gesture != GestureState.Paint || _viewModel == null || !_hasLastPenSample ||
-            _strokeTool != InkTool.Brush || _viewModel.BrushFamily != InkBrushFamily.Air)
+            !_strokeTool.IsBrushStroke() || _viewModel.GetEffectiveBrushFamily(_strokeTool) != InkBrushFamily.Air)
         {
             _airbrushTimer.Stop();
             return;
@@ -712,6 +744,7 @@ public sealed partial class CanvasControl : UserControl
         _compositionTouchpad?.StopInertia();
         _touchpadRotation?.Reset();
         if (_viewModel == null || _gesture != GestureState.Idle) return;
+        _viewModel.MarkUserActivity();
         Focus(FocusState.Programmatic);
 
         var pt = e.Current;
@@ -722,36 +755,21 @@ public sealed partial class CanvasControl : UserControl
         _pressView = view;
         _panStartOffset = _offset;
 
-        // Middle mouse button always pans
-        if (pt.IsMiddleButtonPressed)
-        {
-            StartPan(e, pt.PointerId);
-            return;
-        }
-
-        if (!pt.IsLeftButtonPressed && pt.PointerDeviceType == PointerDeviceType.Mouse)
+        // Specificity-driven canvas gestures (ResizeBrush, Rotate, Pan, Spring Zoom, Temp Eyedropper)
+        if (TryBeginShortcutGesture(e, pt, doc, view, out var effectiveMods))
         {
             return;
         }
 
-        bool altDown = e.Modifiers.HasFlag(VirtualKeyModifiers.Menu);
-        bool shiftDown = e.Modifiers.HasFlag(VirtualKeyModifiers.Shift);
-
-        if (_rotateKeyHeld || (_spaceHeld && altDown))
+        // Prevent unmatched mouse non-left clicks or pen barrel/right presses from painting stray strokes.
+        if ((!pt.IsLeftButtonPressed && pt.PointerDeviceType == PointerDeviceType.Mouse) ||
+            (pt.PointerDeviceType == PointerDeviceType.Pen && (pt.IsRightButtonPressed || pt.IsBarrelButtonPressed)))
         {
-            _gesture = GestureState.Rotate;
-            _activePointerId = pt.PointerId;
-            e.Capture();
-            _rotateStartScreen = ScreenRotation;
-            _rotateStartPointerAngle = RotationAngleAt(view);
-            RefreshCursorOverlay();
-            ShowTransientHud($"{(int)Math.Round(ScreenRotation * 180.0 / Math.PI)}°", view);
-            e.MarkHandled();
             return;
         }
 
         InkTool tool = _viewModel.ActiveTool;
-        if (_spaceHeld || tool == InkTool.Hand)
+        if (tool == InkTool.Hand)
         {
             StartPan(e, pt.PointerId);
             return;
@@ -759,20 +777,7 @@ public sealed partial class CanvasControl : UserControl
 
         if (tool == InkTool.Zoom)
         {
-            if (pt.PointerDeviceType == PointerDeviceType.Touch)
-            {
-                SetZoom(_zoom * (altDown ? 0.8 : 1.25), view);
-            }
-            else
-            {
-                _gesture = GestureState.Zoom;
-                _activePointerId = pt.PointerId;
-                _zoomDragLastY = view.Y;
-                _zoomDragged = false;
-                _zoomClickOut = altDown;
-                e.Capture();
-            }
-            e.MarkHandled();
+            StartZoomGesture(e, pt, view, effectiveMods.HasFlag(InkStone.App.Shortcuts.WinModifiers.Alt));
             return;
         }
 
@@ -817,35 +822,17 @@ public sealed partial class CanvasControl : UserControl
 
         if (!IsDocPointInBounds(doc)) return;
 
-        // Eyedropper (I or Alt+click with painting tools)
-        if (tool == InkTool.Picker || (altDown && tool is InkTool.Brush or InkTool.Eraser or InkTool.Smudge or InkTool.Willow))
+        // Eyedropper tool (temporary eyedropper gesture is resolved above via ShortcutStore)
+        if (tool == InkTool.Picker)
         {
-            _gesture = GestureState.Pick;
-            _activePointerId = pt.PointerId;
-            e.Capture();
-            _pickPreviousColor = _viewModel.ForegroundColor;
-            RefreshCursorOverlay();
-            SampleColorAt(doc, view);
-            e.MarkHandled();
+            StartPickGesture(e, pt.PointerId, doc, view);
             return;
         }
 
         // Willow
         if (tool == InkTool.Willow)
         {
-            bool eraserEnd = pt.PointerDeviceType == PointerDeviceType.Pen && pt.IsEraser;
-            InkWillowMode mode = eraserEnd ? InkWillowMode.Erase : _viewModel.WillowMode;
-            if (_viewModel.Session.BeginWillow((float)doc.X, (float)doc.Y, (float)_zoom, mode, _viewModel.WillowOpacity, _viewModel.PigmentMixing) == InkStatus.Ok)
-            {
-                RequestFrame();
-                _gesture = GestureState.Willow;
-                _activePointerId = pt.PointerId;
-                e.Capture();
-                _willowDocPoints.Clear();
-                _willowDocPoints.Add(doc);
-                UpdateWillowOverlay();
-            }
-            e.MarkHandled();
+            BeginWillowGesture(e, pt, doc);
             return;
         }
 
@@ -879,12 +866,10 @@ public sealed partial class CanvasControl : UserControl
             return;
         }
 
-        // Bucket Fill
+        // Bucket Fill / Transparent Clear
         if (tool == InkTool.Bucket)
         {
-            var opts = _viewModel.BuildNativeBucketOptions();
-            _viewModel.Session.BucketFill((float)doc.X, (float)doc.Y, _viewModel.ForegroundColor, in opts);
-            _viewModel.SyncFromEngine();
+            PerformBucketAction(doc);
             e.MarkHandled();
             return;
         }
@@ -903,23 +888,7 @@ public sealed partial class CanvasControl : UserControl
         }
 
         // Brush / Eraser / Smudge stroke
-        InkTool strokeTool = (pt.PointerDeviceType == PointerDeviceType.Pen && pt.IsEraser) ? InkTool.Eraser : tool;
-        _viewModel.ApplyActiveBrushToEngine();
-        if (_viewModel.Session.BeginStroke(strokeTool, 0) == InkStatus.Ok)
-        {
-            _gesture = GestureState.Paint;
-            _strokeTool = strokeTool;
-            _lastStrokeAngle = 0;
-            _activePointerId = pt.PointerId;
-            e.Capture();
-            PushIntermediatePenSamples(e);
-            RefreshCursorOverlay();
-            if (strokeTool == InkTool.Brush && _viewModel.BrushFamily == InkBrushFamily.Air)
-            {
-                _airbrushTimer.Start();
-            }
-        }
-        e.MarkHandled();
+        BeginPaintStroke(e, pt, tool);
     }
 
     private void StartPan(CanvasPointerEvent e, uint pointerId)
@@ -966,6 +935,8 @@ public sealed partial class CanvasControl : UserControl
             RefreshCursorOverlay();
             return;
         }
+
+        _viewModel.MarkUserActivity();
 
         switch (_gesture)
         {
@@ -1043,6 +1014,14 @@ public sealed partial class CanvasControl : UserControl
                     UpdateWandPreview(wand);
                 }
                 break;
+
+            case GestureState.ResizeBrush:
+                UpdateBrushResizeGesture(view);
+                break;
+
+            case GestureState.ResizeReleased:
+                // Anti-paint guard after Esc cancellation: ignore movement until pointer lift.
+                break;
         }
         e.MarkHandled();
     }
@@ -1073,6 +1052,7 @@ public sealed partial class CanvasControl : UserControl
                 _airbrushTimer.Stop();
                 PushIntermediatePenSamples(e);
                 _viewModel.Session.EndStroke();
+                if (_strokeTool != _viewModel.ActiveTool) _viewModel.ApplyActiveBrushToEngine();
                 _viewModel.SyncFromEngine();
                 break;
 
@@ -1102,26 +1082,12 @@ public sealed partial class CanvasControl : UserControl
 
             case GestureState.Gradient:
                 _gradientEndDoc = ConstrainGradientEnd(doc, _gradientStartDoc, e.Modifiers.HasFlag(VirtualKeyModifiers.Shift));
-                if (double.Hypot(_gradientEndDoc.X - _gradientStartDoc.X, _gradientEndDoc.Y - _gradientStartDoc.Y) * _zoom >= 2.0)
-                {
-                    var stops = _viewModel.GetNativeGradientStops();
-                    _viewModel.Session.ApplyGradient(
-                        stops,
-                        _viewModel.GradientReversed,
-                        _viewModel.GradientShape,
-                        new InkPoint((float)_gradientStartDoc.X, (float)_gradientStartDoc.Y),
-                        new InkPoint((float)_gradientEndDoc.X, (float)_gradientEndDoc.Y),
-                        _viewModel.GradientOpacity);
-                    _viewModel.SyncFromEngine();
-                }
+                CommitGradientDrag(_gradientEndDoc);
                 _overlay.UpdateGradientGuide(null, null, _viewModel.GradientShape, default, default);
                 break;
 
             case GestureState.Pick:
-                SampleColorAt(doc, view);
-                _viewModel.RememberCurrentColor();
-                _pickPreviousColor = null;
-                _overlay.HideEyedropper();
+                FinishPickGesture(doc, view);
                 break;
 
             case GestureState.Transform:
@@ -1149,6 +1115,14 @@ public sealed partial class CanvasControl : UserControl
                 UpdateZoomDrag(view);
                 if (!_zoomDragged)
                     SetZoom(_zoom * (_zoomClickOut ? 0.8 : 1.25), _pressView);
+                break;
+
+            case GestureState.ResizeBrush:
+                FinishBrushResizeGesture();
+                break;
+
+            case GestureState.ResizeReleased:
+                FinishResizeReleasedGesture();
                 break;
         }
 
@@ -1254,7 +1228,7 @@ public sealed partial class CanvasControl : UserControl
         int capacity = raw.Length + 1;
         Span<InkPenSample> buffer = capacity <= 65 ? stackalloc InkPenSample[capacity] : new InkPenSample[capacity];
         int written = 0;
-        bool airbrush = _strokeTool == InkTool.Brush && _viewModel.BrushFamily == InkBrushFamily.Air;
+        bool airbrush = _strokeTool.IsBrushStroke() && _viewModel.GetEffectiveBrushFamily(_strokeTool) == InkBrushFamily.Air;
         bool moved = false;
         foreach (var point in e.ContactHistory(raw))
         {
@@ -1275,10 +1249,10 @@ public sealed partial class CanvasControl : UserControl
         _hasLastPenSample = true;
         _viewModel.Session.PushStrokeSamples(batch, out _lastStrokeAngle);
         if (moved) _airbrushHoldFromMs = Environment.TickCount64 + AirbrushIdleDelayMs;
-        var profile = _viewModel.BrushProfile;
-        _viewModel.LiveTipDirectionRadians = _viewModel.ActiveTool == InkTool.Brush &&
-            profile.IsFollowDirection && _lastPenSample.IsEraser == 0
-            ? OverlayRenderer.ComputeTiltDirection(profile, _viewModel.BrushFamily, _lastPenSample.TiltX, _lastPenSample.TiltY) ?? _lastStrokeAngle
+        var profile = _viewModel.GetEffectiveBrushProfile(_strokeTool);
+        var family = _viewModel.GetEffectiveBrushFamily(_strokeTool);
+        _viewModel.LiveTipDirectionRadians = _strokeTool.IsBrushStroke() && profile.IsFollowDirection
+            ? OverlayRenderer.ComputeTiltDirection(profile, family, _lastPenSample.TiltX, _lastPenSample.TiltY) ?? _lastStrokeAngle
             : null;
         RequestFrame();
     }
@@ -1377,6 +1351,7 @@ public sealed partial class CanvasControl : UserControl
 
     public void CancelActiveGesture()
     {
+        CancelBrushResizeHard();
         FinishLiquify(commit: false);
         CancelWand();
         _airbrushTimer.Stop();
@@ -1385,6 +1360,7 @@ public sealed partial class CanvasControl : UserControl
             if (_gesture == GestureState.Paint)
             {
                 _viewModel.Session.CancelStroke();
+                if (_strokeTool != _viewModel.ActiveTool) _viewModel.ApplyActiveBrushToEngine();
                 _viewModel.SyncFromEngine();
             }
             else if (_gesture == GestureState.Willow)
@@ -1397,11 +1373,12 @@ public sealed partial class CanvasControl : UserControl
         _gesture = GestureState.Idle;
         _activePointerId = null;
         _hasLastPenSample = false;
+        ResetShortcutGestureKeys();
         if (_viewModel != null) _viewModel.LiveTipDirectionRadians = null;
         _willowDocPoints.Clear();
         _lassoDocPoints.Clear();
-        _pickPreviousColor = null;
-        _overlay.HideEyedropper();
+        ResetPickState();
+        _overlay.HideResizePreview();
         _overlay.UpdateWillowPolygon(null);
         _overlay.UpdateLassoPolygon(null);
         _overlay.UpdateGradientGuide(null, null, InkGradientOp.Linear, default, default);
@@ -1427,6 +1404,8 @@ public sealed partial class CanvasControl : UserControl
 
     public bool HandleEscapeKey()
     {
+        if (CancelBrushResizeByEscape())
+            return true;
         if (_gesture != GestureState.Idle || _wand != null)
         {
             CancelActiveGesture();
@@ -1623,6 +1602,7 @@ public sealed partial class CanvasControl : UserControl
         }
 
         if (point is { PointerDeviceType: PointerDeviceType.Pen, IsInRange: false, IsCanceled: false } &&
+            !hover.IsEraser && !point.IsEraser &&
             _gesture == GestureState.Idle && _isPenCursorSuppressed &&
             IsSurfaceAtViewPoint(point.Position) && IsSurfaceAtViewPoint(hover.Position))
         {
@@ -1646,13 +1626,21 @@ public sealed partial class CanvasControl : UserControl
     private void UpdateHoverTipDirection()
     {
         if (_viewModel == null) return;
-        var profile = _viewModel.BrushProfile;
         float? direction = null;
-        if (_hoverPoint is { PointerDeviceType: PointerDeviceType.Pen, IsInRange: true } point && !point.IsEraser &&
-            _viewModel.ActiveTool == InkTool.Brush && profile.IsFollowDirection && IsDocPointInBounds(ViewToDoc(point.Position)))
+        if (_hoverPoint is { PointerDeviceType: PointerDeviceType.Pen, IsInRange: true } point &&
+            IsDocPointInBounds(ViewToDoc(point.Position)))
         {
-            var (tiltX, tiltY) = DocumentTilt(point);
-            direction = OverlayRenderer.ComputeTiltDirection(profile, _viewModel.BrushFamily, tiltX, tiltY);
+            InkTool tool = point.IsEraser && _viewModel.ActiveTool != InkTool.Liquify ? InkTool.Eraser : _viewModel.ActiveTool;
+            if (tool.IsBrushStroke())
+            {
+                var profile = _viewModel.GetEffectiveBrushProfile(tool);
+                var family = _viewModel.GetEffectiveBrushFamily(tool);
+                if (profile.IsFollowDirection)
+                {
+                    var (tiltX, tiltY) = DocumentTilt(point);
+                    direction = OverlayRenderer.ComputeTiltDirection(profile, family, tiltX, tiltY);
+                }
+            }
         }
         _viewModel.LiveTipDirectionRadians = direction;
     }
@@ -1680,6 +1668,12 @@ public sealed partial class CanvasControl : UserControl
 
     private void RefreshCursorOverlay()
     {
+        if (_gesture == GestureState.ResizeBrush)
+        {
+            _overlay.HideCursor();
+            return;
+        }
+
         if (!_isWindowActive || _viewModel is not { IsGalleryVisible: false } viewModel || _hoverPoint is not { } point)
         {
             HideBrushCursor();
@@ -1697,32 +1691,36 @@ public sealed partial class CanvasControl : UserControl
         bool painting = _gesture == GestureState.Paint && _activePointerId == point.PointerId;
         bool liquifying = _gesture == GestureState.Liquify && _activePointerId == point.PointerId;
         InkTool tool = painting ? _strokeTool : viewModel.ActiveTool;
+        if (!painting && isPen && point.IsEraser &&
+            tool is InkTool.Brush or InkTool.Eraser or InkTool.Smudge or InkTool.Willow)
+        {
+            tool = InkTool.Eraser;
+        }
+
         // The pen replaces the system cursor across the work area, including the canvas matte.
         if (tool is not (InkTool.Brush or InkTool.Eraser or InkTool.Smudge or InkTool.Liquify) ||
-            _spaceHeld || _rotateKeyHeld || (!painting && !liquifying && (_gesture != GestureState.Idle || _altHeld)) ||
+            IsShortcutGestureSuppressingHoverCursor(viewModel.ActiveTool, painting, liquifying) ||
             (!isPen && !IsDocPointInBounds(ViewToDoc(p))))
         {
             HideBrushCursor();
             return;
         }
 
-        if (!painting && isPen && point.IsEraser && tool != InkTool.Liquify) tool = InkTool.Eraser;
         float size = tool switch
         {
             InkTool.Liquify => liquifying ? _liquifyDiameter : viewModel.LiquifyDiameter,
-            InkTool.Eraser => viewModel.EraserSize,
-            _ => viewModel.BrushSize,
+            _ => viewModel.GetEffectiveBrushSize(tool),
         };
-        var profile = tool == InkTool.Eraser
-            ? new InkBrushProfile { TipShape = InkBrushTipShape.Round, Roundness = 1f, Hardness = viewModel.EraserHardness, PressureSizeEnabled = viewModel.EraserPressureSize ? (byte)1 : (byte)0 }
-            : viewModel.BrushProfile;
+        var family = viewModel.GetEffectiveBrushFamily(tool);
+        var profile = viewModel.GetEffectiveBrushProfile(tool);
+        bool isErasingCursor = tool == InkTool.Eraser || (tool == InkTool.Brush && viewModel.IsTransparentForeground);
         var (tiltX, tiltY) = isPen ? DocumentTilt(point) : (0f, 0f);
 
         _overlay.UpdateBrushCursor(
             p,
             size * _zoom * 0.5,
             tool,
-            viewModel.BrushFamily,
+            family,
             profile,
             painting && isPen ? Math.Clamp(point.Pressure, 0.001f, 1f) : 1f,
             tiltX,
@@ -1730,22 +1728,10 @@ public sealed partial class CanvasControl : UserControl
             _lastStrokeAngle,
             _rotation,
             _flippedH,
-            _flippedV);
+            _flippedV,
+            isErasingCursor,
+            CurrentDpiScale);
         SetPenCursorSuppressed(isPen);
-    }
-
-    private void SampleColorAt(Point doc, Point view)
-    {
-        if (_viewModel == null) return;
-        RgbColor? sampled = _viewModel.Session.SampleColor((float)doc.X, (float)doc.Y, _viewModel.IsEditingMask);
-        if (sampled is { } c)
-        {
-            _viewModel.SetForegroundColor(c, remember: false);
-        }
-        if (_pickPreviousColor is { } prev)
-        {
-            _overlay.UpdateEyedropper(view, prev, _viewModel.ForegroundColor);
-        }
     }
 
     private void UpdateWillowOverlay()

@@ -47,6 +47,7 @@
             </Border>
 
             <Button
+                x:Name="OpenLibraryButton"
                 Grid.Column="2"
                 Width="28"
                 Height="26"

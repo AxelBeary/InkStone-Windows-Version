@@ -115,6 +115,17 @@ if (-not $BenchOnly -and -not $AuditOnly) {
     }
     Write-Host 'PASS: canvas pen receivers and native UI pen bindings are isolated.'
     Invoke-Checked -FilePath 'cargo' -ArgumentList (@('test') + $cargoFlags + @('--workspace'))
+
+    $testsProj = Join-Path $RepoRoot 'app\InkStone.Tests\InkStone.Tests.csproj'
+    if (Test-Path -LiteralPath $testsProj) {
+        Invoke-Checked -FilePath 'cargo' -ArgumentList (@('build') + $cargoFlags + @('-p', 'inkstone-ffi'))
+        Invoke-Checked -FilePath 'dotnet' -ArgumentList @(
+            'test', $testsProj,
+            '-c', $Configuration,
+            '-p:Platform=x64',
+            '--verbosity', 'minimal'
+        )
+    }
 }
 
 $benchArgs = @('run') + $cargoFlags + @('-p', 'inkstone-bench', '--')

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use parking_lot::{Condvar, Mutex};
 use std::thread::JoinHandle;
 
-use lzfse_rust::{LzfseDecoder, LzfseEncoder};
+use lzfse_rust::{LzfseEncoder, LzfseRingDecoder};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -41,6 +41,9 @@ pub const MAGIC_V1: &[u8; 11] = b"INKSTONE01\n";
 pub const MAGIC_V2: &[u8; 11] = b"INKSTONE02\n";
 pub const MAGIC_V3: &[u8; 11] = b"INKSTONE03\n";
 pub const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
+/// Upper bound on a single `.inkstone` file read into memory (2 GiB; keeps `MAX_UNIQUE_TILES = 32_768`
+/// for macOS 8K multi-layer parity while rejecting pathological/oversized files cleanly).
+pub const MAX_INKSTONE_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const REFERENCE_BIT: u32 = 1 << 31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,19 +214,52 @@ impl<'a> ByteCursor<'a> {
     }
 }
 
+fn read_bounded_file(path: &Path, max_bytes: u64) -> IoResult<Vec<u8>> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    if meta.len() > max_bytes {
+        return Err(IoError::Format(format!(
+            "画稿文件大小（{} 字节）超出支持上限。",
+            meta.len()
+        )));
+    }
+    let expected = usize::try_from(meta.len())
+        .map_err(|_| IoError::Format("画稿文件大小超出内存地址范围。".into()))?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(expected)
+        .map_err(|_| IoError::Format("内存不足，无法读取画稿文件。".into()))?;
+    let mut limited = file.take(max_bytes.saturating_add(1));
+    limited.read_to_end(&mut data)?;
+    if (data.len() as u64) > max_bytes {
+        return Err(IoError::Format("画稿文件大小超出支持上限。".into()));
+    }
+    Ok(data)
+}
+
 fn unpack_lzfse_tile(
     encoded: &[u8],
     pixels: &mut Vec<u8>,
-    decoder: &mut LzfseDecoder,
+    decoder: &mut LzfseRingDecoder,
 ) -> IoResult<()> {
     pixels.clear();
     if encoded.len() == TILE_BYTES {
+        if pixels.capacity() < TILE_BYTES {
+            pixels
+                .try_reserve_exact(TILE_BYTES)
+                .map_err(|_| IoError::Format("像素块内存分配失败。".into()))?;
+        }
         pixels.extend_from_slice(encoded);
         return Ok(());
     }
-    pixels.reserve(TILE_BYTES);
-    decoder
-        .decode_bytes(encoded, pixels)
+    let max_out = TILE_BYTES + 1;
+    if pixels.capacity() < max_out {
+        pixels
+            .try_reserve_exact(max_out)
+            .map_err(|_| IoError::Format("像素块内存分配失败。".into()))?;
+    }
+    let mut bounded = decoder.reader_bytes(encoded).take(max_out as u64);
+    bounded
+        .read_to_end(pixels)
         .map_err(|_| IoError::Format("像素块解压失败。".into()))?;
     if pixels.len() != TILE_BYTES {
         return Err(IoError::Format("像素块解压长度无效。".into()));
@@ -234,7 +270,7 @@ fn unpack_lzfse_tile(
 /// Scans an existing `.inkstone` v2/v3 file to reuse already-compressed tile payloads
 /// whose SHA-256 checksum and decoded contents match. Any error returns an empty cache.
 fn read_reusable_payloads(path: &Path) -> HashMap<[u8; 32], Vec<u8>> {
-    let Ok(data) = fs::read(path) else {
+    let Ok(data) = read_bounded_file(path, MAX_INKSTONE_FILE_BYTES) else {
         return HashMap::new();
     };
     let mut input = ByteCursor::new(&data);
@@ -289,7 +325,12 @@ fn read_reusable_payloads(path: &Path) -> HashMap<[u8; 32], Vec<u8>> {
         };
         let mut digest = [0u8; 32];
         digest.copy_from_slice(digest_slice);
-        payloads.insert(digest, payload.to_vec());
+        let mut owned = Vec::new();
+        if owned.try_reserve_exact(payload.len()).is_err() {
+            return HashMap::new();
+        }
+        owned.extend_from_slice(payload);
+        payloads.insert(digest, owned);
     }
     payloads
 }
@@ -302,7 +343,7 @@ struct TileEncoder {
     hashes: HashMap<[u8; 32], Vec<(u32, Arc<[u8; TILE_BYTES]>)>>,
     definitions: u32,
     lzfse: LzfseEncoder,
-    lzfse_dec: LzfseDecoder,
+    lzfse_dec: LzfseRingDecoder,
     packed: Vec<u8>,
     decoded: Vec<u8>,
     scratch_solid: Vec<u8>,
@@ -317,9 +358,9 @@ impl TileEncoder {
             hashes: HashMap::new(),
             definitions: 0,
             lzfse: LzfseEncoder::default(),
-            lzfse_dec: LzfseDecoder::default(),
+            lzfse_dec: LzfseRingDecoder::default(),
             packed: Vec::with_capacity(TILE_BYTES),
-            decoded: Vec::with_capacity(TILE_BYTES),
+            decoded: Vec::with_capacity(TILE_BYTES + 1),
             scratch_solid: Vec::new(),
         }
     }
@@ -461,7 +502,7 @@ struct TileDecoder {
     colors: HashMap<u32, TilePayload>,
     unique_count: usize,
     pixels: Vec<u8>,
-    lzfse: LzfseDecoder,
+    lzfse: LzfseRingDecoder,
 }
 
 impl TileDecoder {
@@ -471,20 +512,26 @@ impl TileDecoder {
             legacy_payloads: HashMap::new(),
             colors: HashMap::new(),
             unique_count: 0,
-            pixels: Vec::with_capacity(TILE_BYTES),
-            lzfse: LzfseDecoder::default(),
+            pixels: Vec::with_capacity(TILE_BYTES + 1),
+            lzfse: LzfseRingDecoder::default(),
         }
     }
 
-    fn alloc_pixels(&mut self, raw: &[u8]) -> IoResult<TilePayload> {
+    fn alloc_pixels_from_scratch(&mut self) -> IoResult<TilePayload> {
         if self.unique_count >= MAX_UNIQUE_TILES {
             return Err(IoError::Format("画稿独立像素块数量超出范围。".into()));
         }
-        let mut boxed: Box<[u8; TILE_BYTES]> = vec![0u8; TILE_BYTES]
+        if self.pixels.len() != TILE_BYTES {
+            return Err(IoError::Format("像素块解压长度无效。".into()));
+        }
+        let mut buf = Vec::<u8>::new();
+        buf.try_reserve_exact(TILE_BYTES)
+            .map_err(|_| IoError::Format("内存不足，无法加载画稿像素块。".into()))?;
+        buf.extend_from_slice(&self.pixels);
+        let boxed: Box<[u8; TILE_BYTES]> = buf
             .into_boxed_slice()
             .try_into()
             .map_err(|_| IoError::Format("像素块分配失败。".into()))?;
-        boxed.copy_from_slice(raw);
         self.unique_count += 1;
         Ok(TilePayload::Pixels(Arc::from(boxed)))
     }
@@ -520,7 +567,7 @@ impl TileDecoder {
         if let Some(color) = TilePayload::constant_pixel(&self.pixels) {
             return self.solid(color);
         }
-        let payload = self.alloc_pixels(&self.pixels.clone())?;
+        let payload = self.alloc_pixels_from_scratch()?;
         Ok(Some(payload))
     }
 
@@ -705,6 +752,9 @@ pub fn write_inkstone(doc: &PaintingDocument, path: &Path) -> IoResult<()> {
 
 /// Reads `.inkstone` v1, v2, or v3 bytes into a `PaintingDocument`.
 pub fn read_inkstone_bytes(data: &[u8]) -> IoResult<PaintingDocument> {
+    if (data.len() as u64) > MAX_INKSTONE_FILE_BYTES {
+        return Err(IoError::Format("画稿文件大小超出安全上限。".into()));
+    }
     let mut input = ByteCursor::new(data);
     let header = input.take(MAGIC_V2.len())?;
     let version = if header == MAGIC_V1 {
@@ -808,11 +858,9 @@ pub fn read_inkstone_bytes(data: &[u8]) -> IoResult<PaintingDocument> {
     Ok(doc)
 }
 
-/// Reads `.inkstone` v1, v2, or v3 from a file path.
+/// Reads `.inkstone` v1, v2, or v3 from a file path (with file-size guard and fallible allocation).
 pub fn read_inkstone(path: &Path) -> IoResult<PaintingDocument> {
-    let mut file = File::open(path)?;
-    let mut data = Vec::new();
-    file.read_to_end(&mut data)?;
+    let data = read_bounded_file(path, MAX_INKSTONE_FILE_BYTES)?;
     read_inkstone_bytes(&data)
 }
 
@@ -963,5 +1011,24 @@ impl Drop for SnapshotSaver {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn read_bounded_file_rejects_oversized_input_without_full_read() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("oversized.bin");
+        fs::write(&path, vec![0x5Au8; 1024]).unwrap();
+
+        let exact = read_bounded_file(&path, 1024).unwrap();
+        assert_eq!(exact.len(), 1024);
+
+        let err = read_bounded_file(&path, 512).unwrap_err();
+        assert!(matches!(err, IoError::Format(_)), "expected Format error, got {err:?}");
     }
 }

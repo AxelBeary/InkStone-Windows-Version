@@ -70,7 +70,7 @@ impl<G: GpuBackend> Engine<G> {
                 coverage: self.gpu.alloc_texture(
                     TILE_SIDE as u32,
                     TILE_SIDE as u32,
-                    GpuFormat::R16Float,
+                    self.gpu.coverage_format(),
                     false,
                 )?,
                 display: Vec::new(),
@@ -204,5 +204,95 @@ mod tests {
         engine.undo().unwrap();
         engine.redo().unwrap();
         assert_eq!(engine.read_merged_pixels().unwrap(), final_pixels);
+    }
+
+    #[test]
+    fn eraser_prediction_anti_flash_trap_1_method_a_and_b_and_empty_tile() {
+        for (tool, erasing) in [(Tool::Brush, true), (Tool::Eraser, true)] {
+            let mut engine =
+                D3D12Engine::create_hardware(512, 256, 144, CanvasColorSpace::SRgb, false).unwrap();
+            // Fill ONLY tile (0, 0) with solid red; leave tile (1, 0) sparse/unallocated
+            let tile = engine.gpu.alloc_tile().unwrap();
+            let mut batch = engine.gpu.begin_batch().unwrap();
+            engine.gpu.fill_tex(&mut batch, &tile, [1.0, 0.0, 0.0, 1.0]);
+            engine.gpu.submit_and_wait(batch).unwrap();
+            let active = engine.doc.active;
+            engine
+                .doc
+                .layers
+                .get_mut(&active)
+                .unwrap()
+                .tiles
+                .insert(TileKey::new(0, 0), tile);
+            engine.invalidate();
+
+            let mut s = brush(24, 0.0);
+            s.size = 12.0; // Radius 6 -> committed stroke at x=240 stops at x=246; x=250 is purely predicted
+            s.opacity = 1.0;
+            s.pigment = true; // Trap #1: pigment ON + vivid green foreground
+            s.color = InkColor::new(0.0, 1.0, 0.0);
+            s.profile_mut().pressure_size_enabled = false;
+            engine.viewport.zoom = 1.0;
+
+            assert!(engine
+                .begin_stroke_ex(s, tool, Some(erasing), Some(7))
+                .unwrap());
+            engine
+                .push_samples(&[
+                    Sample::new(180.0, 128.0, 1.0, 0.0, 0.0, 0.000),
+                    Sample::new(210.0, 128.0, 1.0, 0.0, 0.0, 0.008),
+                    Sample::new(240.0, 128.0, 1.0, 0.0, 0.0, 0.016),
+                ])
+                .unwrap();
+
+            // Committed tile at x=250 must still be untouched solid red
+            let committed_tile = engine.doc.layers[&active].tiles[&TileKey::new(0, 0)].clone();
+            assert_eq!(
+                engine.gpu.readback_pixel_rgba8(&committed_tile, 250, 128).unwrap(),
+                [255, 0, 0, 255]
+            );
+
+            // Present with live StrokePrediction active!
+            engine.prediction_deadline = Some(Instant::now() + Duration::from_secs(5));
+            let preview = engine
+                .with_present_frame(512, 256, true, |gpu, batch, frame| {
+                    gpu.render_offscreen_rgba(batch, 512, 256, frame)
+                })
+                .unwrap();
+
+            // Across committed + predicted + empty tile (1,0): ZERO green pigment flash!
+            for x in 180..300 {
+                let idx = (128 * 512 + x) * 4;
+                let px = &preview[idx..idx + 4];
+                assert!(
+                    px[1] <= px[0].saturating_add(2) && px[1] <= px[2].saturating_add(2),
+                    "Trap #1 green pigment flash during prediction at x={x} ({tool:?}): {px:?}"
+                );
+            }
+            // Predicted tail at x=250 MUST actually erase red toward neutral checkerboard (G == B > 140, R < 230)
+            let pred_px = &preview[(128 * 512 + 250) * 4..(128 * 512 + 250) * 4 + 4];
+            assert!(
+                pred_px[1] > 140
+                    && (pred_px[1] as i32 - pred_px[2] as i32).abs() <= 2
+                    && pred_px[0] < 230,
+                "Predicted erase tail at x=250 should erase red without green flash ({tool:?}), got {pred_px:?}"
+            );
+            // Empty tile (1, 0) must stay unallocated AND pure neutral checkerboard (0 pigment flash)
+            assert!(!engine.doc.layers[&active].tiles.contains_key(&TileKey::new(1, 0)));
+            for x in 260..290 {
+                let idx = (128 * 512 + x) * 4;
+                let px = &preview[idx..idx + 4];
+                assert!(
+                    px[0] == px[1] && px[1] == px[2],
+                    "Empty tile (1, 0) flashed colored pixels at x={x} ({tool:?}): {px:?}"
+                );
+            }
+            // Committed tile at x=250 STILL untouched solid red after prediction render
+            assert_eq!(
+                engine.gpu.readback_pixel_rgba8(&committed_tile, 250, 128).unwrap(),
+                [255, 0, 0, 255]
+            );
+            engine.end_stroke().unwrap();
+        }
     }
 }

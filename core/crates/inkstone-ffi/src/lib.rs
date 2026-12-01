@@ -16,16 +16,17 @@ use parking_lot::Mutex;
 
 use inkstone_engine::{
     Affine2D, Blend, BrushFamily, BrushProfile, ColorGradient, ColorPalettePreset, D3D12Engine,
-    EraserSettings, GradientOperation, GradientPreset, GradientShape, GradientStop, HslColor,
-    HsvColor, InkColor, InkError, LabColor, LayerMaskSource, MaskOp, Painting, PointF, Sample,
-    Tool, Viewport, WandOptions, WillowMode,
+    EraserSettings, EyedropperSampleSource, GradientOperation, GradientPreset, GradientShape,
+    GradientStop, HslColor, HsvColor, InkColor, InkError, LabColor, LayerMaskSource, MaskOp,
+    Painting, PointF, Sample, Tool, Viewport, WandOptions, WillowMode,
 };
 use inkstone_io::{
-    decode_encoded_image_to_premul_rgba, encode_png_bytes, ExportImageFormat,
+    decode_encoded_image_to_premul_rgba, encode_png_bytes, write_inkstone, ExportImageFormat,
 };
 
 pub use ffi_types::*;
 pub use library_ffi::InkLibrary;
+pub use recovery::InkRecoverySnapshot;
 
 pub struct InkEngine {
     pub(crate) inner: Mutex<D3D12Engine>,
@@ -399,7 +400,16 @@ pub unsafe extern "C" fn inkstone_doc_save(
             return Err(InkError::NullPointer("engine".into()));
         }
         let path = cstr_to_str(utf8_path, "utf8_path")?;
-        (*engine).inner.lock().save_inkstone(Path::new(path))
+        // Capture CoW snapshot under brief lock, then run batched GPU readback + disk I/O off-lock.
+        let snapshot = {
+            let mut eng = (*engine).inner.lock();
+            InkRecoverySnapshot::from_engine_committed(&mut eng)?
+        };
+        let revision = snapshot.revision;
+        let io_doc = snapshot.into_io_document()?;
+        write_inkstone(&io_doc, Path::new(path))?;
+        (*engine).inner.lock().mark_saved_revision(revision);
+        Ok(())
     })
 }
 
@@ -456,12 +466,42 @@ pub unsafe extern "C" fn inkstone_doc_get_info(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn inkstone_doc_is_layer_visible(
+    engine: *const InkEngine,
+    layer_id: InkUuid,
+    out_visible: *mut InkBool,
+) -> InkStatus {
+    ffi_guard(|| {
+        if engine.is_null() || out_visible.is_null() {
+            return Err(InkError::NullPointer("engine or out_visible".into()));
+        }
+        let vis = (*engine).inner.lock().doc.is_visible(layer_id.to_uuid());
+        *out_visible = u8::from(vis);
+        Ok(())
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn inkstone_doc_mark_saved(engine: *mut InkEngine) -> InkStatus {
     ffi_guard(|| {
         if engine.is_null() {
             return Err(InkError::NullPointer("engine".into()));
         }
         (*engine).inner.lock().mark_saved();
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_doc_mark_saved_revision(
+    engine: *mut InkEngine,
+    revision: u64,
+) -> InkStatus {
+    ffi_guard(|| {
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        (*engine).inner.lock().mark_saved_revision(revision);
         Ok(())
     })
 }
@@ -761,14 +801,38 @@ pub unsafe extern "C" fn inkstone_color_sample(
     out_color: *mut InkColorC,
     out_found: *mut InkBool,
 ) -> InkStatus {
+    inkstone_color_sample_ex(
+        engine,
+        doc_x,
+        doc_y,
+        INK_SAMPLE_ALL_LAYERS,
+        sample_mask_if_editing,
+        out_color,
+        out_found,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_color_sample_ex(
+    engine: *mut InkEngine,
+    doc_x: f32,
+    doc_y: f32,
+    source: InkEyedropperSampleSource,
+    sample_mask_if_editing: InkBool,
+    out_color: *mut InkColorC,
+    out_found: *mut InkBool,
+) -> InkStatus {
     ffi_guard(|| {
         if engine.is_null() || out_color.is_null() || out_found.is_null() {
             return Err(InkError::NullPointer("engine, out_color, or out_found".into()));
         }
-        let found = (*engine)
-            .inner
-            .lock()
-            .sample_color(PointF::new(doc_x, doc_y), sample_mask_if_editing != 0)?;
+        let src = EyedropperSampleSource::from_i32(source)
+            .ok_or_else(|| InkError::InvalidArg(format!("无效吸管取样源: {source}")))?;
+        let found = (*engine).inner.lock().sample_color_with_source(
+            PointF::new(doc_x, doc_y),
+            src,
+            sample_mask_if_editing != 0,
+        )?;
         match found {
             Some(c) => {
                 *out_color = InkColorC::from(c);
@@ -862,6 +926,37 @@ pub unsafe extern "C" fn inkstone_stroke_begin(
             .inner
             .lock()
             .begin_stroke_with_current(t, grain_seed)?;
+        if !started {
+            return Err(InkError::InvalidState("无法在当前图层开始绘画".into()));
+        }
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_stroke_begin_ex(
+    engine: *mut InkEngine,
+    tool: InkTool,
+    settings_or_null: *const InkBrushSettings,
+    erasing: InkBool,
+    grain_seed: u32,
+) -> InkStatus {
+    ffi_guard(|| {
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        let t = parse_tool(tool)?;
+        let override_settings = if settings_or_null.is_null() {
+            None
+        } else {
+            Some((*settings_or_null).to_brush_settings()?)
+        };
+        let started = (*engine).inner.lock().begin_stroke_with_options(
+            t,
+            override_settings,
+            erasing != 0,
+            grain_seed,
+        )?;
         if !started {
             return Err(InkError::InvalidState("无法在当前图层开始绘画".into()));
         }
@@ -1121,6 +1216,37 @@ pub unsafe extern "C" fn inkstone_bucket_fill(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn inkstone_bucket_clear(
+    engine: *mut InkEngine,
+    doc_x: f32,
+    doc_y: f32,
+    options: *const InkWandOptions,
+    out_applied_or_null: *mut InkBool,
+) -> InkStatus {
+    ffi_guard(|| {
+        if !out_applied_or_null.is_null() {
+            *out_applied_or_null = INK_FALSE;
+        }
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        let opts = if options.is_null() {
+            WandOptions {
+                tolerance: 24,
+                ..WandOptions::default()
+            }
+        } else {
+            WandOptions::from(*options)
+        };
+        let applied = (*engine).inner.lock().bucket_clear(doc_x, doc_y, opts)?;
+        if !out_applied_or_null.is_null() {
+            *out_applied_or_null = u8::from(applied);
+        }
+        Ok(())
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn inkstone_gradient_apply(
     engine: *mut InkEngine,
     stops: *const InkGradientStop,
@@ -1131,7 +1257,35 @@ pub unsafe extern "C" fn inkstone_gradient_apply(
     end_pt: InkPoint,
     opacity: f32,
 ) -> InkStatus {
+    inkstone_gradient_apply_ex(
+        engine,
+        stops,
+        stop_count,
+        reversed,
+        op,
+        start_pt,
+        end_pt,
+        opacity,
+        std::ptr::null_mut(),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_gradient_apply_ex(
+    engine: *mut InkEngine,
+    stops: *const InkGradientStop,
+    stop_count: usize,
+    reversed: InkBool,
+    op: InkGradientOp,
+    start_pt: InkPoint,
+    end_pt: InkPoint,
+    opacity: f32,
+    out_applied_or_null: *mut InkBool,
+) -> InkStatus {
     ffi_guard(|| {
+        if !out_applied_or_null.is_null() {
+            *out_applied_or_null = INK_FALSE;
+        }
         if engine.is_null() || stops.is_null() {
             return Err(InkError::NullPointer("engine or stops".into()));
         }
@@ -1158,10 +1312,13 @@ pub unsafe extern "C" fn inkstone_gradient_apply(
             2 => GradientOperation::Map,
             _ => return Err(InkError::InvalidArg(format!("无效渐变操作: {op}"))),
         };
-        (*engine)
+        let applied = (*engine)
             .inner
             .lock()
             .apply_gradient(&gradient, operation, opacity)?;
+        if !out_applied_or_null.is_null() {
+            *out_applied_or_null = u8::from(applied);
+        }
         Ok(())
     })
 }

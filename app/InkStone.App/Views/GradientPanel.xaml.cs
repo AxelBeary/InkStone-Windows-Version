@@ -17,6 +17,7 @@ namespace InkStone.App.Views;
 public sealed partial class GradientPanel : UserControl
 {
     private StudioViewModel? _viewModel;
+    private readonly WindowThemeChangeListener _themeListener = new();
     private bool _syncing;
 
     public GradientPanel()
@@ -70,6 +71,7 @@ public sealed partial class GradientPanel : UserControl
             _viewModel.StateSynced -= OnViewModelStateSynced;
             _viewModel.StateSynced += OnViewModelStateSynced;
         }
+        _themeListener.Attach(this, () => DispatcherQueue.TryEnqueue(SyncFromViewModel));
         SyncFromViewModel();
     }
 
@@ -79,6 +81,7 @@ public sealed partial class GradientPanel : UserControl
         {
             _viewModel.StateSynced -= OnViewModelStateSynced;
         }
+        _themeListener.Detach();
     }
 
     private void OnViewModelStateSynced() => DispatcherQueue.TryEnqueue(SyncFromViewModel);
@@ -152,27 +155,41 @@ public sealed partial class GradientPanel : UserControl
         for (int i = 0; i < _viewModel.GradientPresets.Count; i++)
         {
             var preset = _viewModel.GradientPresets[i];
-            var stops = preset.BuildStops(_viewModel.ForegroundColor, _viewModel.BackgroundColor);
+            var stops = preset.BuildStops(
+                _viewModel.ForegroundColor,
+                _viewModel.BackgroundColor,
+                _viewModel.IsTransparentForeground,
+                _viewModel.IsTransparentBackground);
 
             var gradBrush = new LinearGradientBrush
             {
                 StartPoint = new Windows.Foundation.Point(0, 0.5),
                 EndPoint = new Windows.Foundation.Point(1, 0.5),
             };
+            bool hasTransparency = false;
             foreach (var st in stops)
             {
+                if (st.Opacity < 0.999f) hasTransparency = true;
                 var c = st.Color with { A = st.Opacity };
                 gradBrush.GradientStops.Add(new GradientStop { Offset = st.Position, Color = c.ToWinUIColor() });
             }
 
-            var bar = new Border
+            var barHost = new Grid { Height = 12 };
+            if (hasTransparency)
             {
-                Height = 12,
+                barHost.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(3),
+                    Background = CheckerboardBrushFactory.CreateBrush(this, 96, 12, cellDip: 4.0),
+                });
+            }
+            barHost.Children.Add(new Border
+            {
                 CornerRadius = new CornerRadius(3),
                 Background = gradBrush,
                 BorderBrush = PanelThemeHelper.GetBrush(this, "ControlStrokeColorDefaultBrush"),
                 BorderThickness = new Thickness(1),
-            };
+            });
 
             var content = new StackPanel
             {
@@ -180,7 +197,7 @@ public sealed partial class GradientPanel : UserControl
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Children =
                 {
-                    bar,
+                    barHost,
                     new TextBlock
                     {
                         Text = preset.Title,

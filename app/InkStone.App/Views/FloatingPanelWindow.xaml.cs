@@ -15,6 +15,8 @@ namespace InkStone.App.Views;
 public sealed partial class FloatingPanelWindow : Window
 {
     private readonly ThemeSettings _themeSettings;
+    private bool _themeSettingsSubscribed;
+    private bool _closed;
 
     public StudioPanelKind PanelKind { get; }
 
@@ -37,6 +39,7 @@ public sealed partial class FloatingPanelWindow : Window
         SetTitleBar(DragTitleBar);
         _themeSettings = ThemeSettings.CreateForWindowId(AppWindow.Id);
         _themeSettings.Changed += OnSystemThemeChanged;
+        _themeSettingsSubscribed = true;
         RootGrid.ActualThemeChanged += OnActualThemeChanged;
         ApplyCaptionColors();
 
@@ -63,12 +66,23 @@ public sealed partial class FloatingPanelWindow : Window
         int y = Math.Max(40, ownerPos.Y + (int)Math.Round(72 * scale) + offset);
         AppWindow.Move(new PointInt32(x, y));
 
+        AppWindow.Destroying += OnAppWindowDestroying;
         Closed += OnWindowClosed;
     }
 
     public void UpdateTheme(ElementTheme theme)
     {
+        if (_closed) return;
         RootGrid.RequestedTheme = theme;
+    }
+
+    private void OnAppWindowDestroying(AppWindow sender, object args) => DetachThemeSettings();
+
+    private void DetachThemeSettings()
+    {
+        if (!_themeSettingsSubscribed) return;
+        _themeSettingsSubscribed = false;
+        _themeSettings.Changed -= OnSystemThemeChanged;
     }
 
     private void OnSystemThemeChanged(ThemeSettings sender, object args) =>
@@ -76,8 +90,11 @@ public sealed partial class FloatingPanelWindow : Window
 
     private void OnActualThemeChanged(FrameworkElement sender, object args) => ApplyCaptionColors();
 
-    private void ApplyCaptionColors() =>
+    private void ApplyCaptionColors()
+    {
+        if (_closed) return;
         MainWindow.ApplyCaptionColors(AppWindow.TitleBar, RootGrid.ActualTheme, _themeSettings.HighContrast);
+    }
 
     public UIElement? ReleaseContent()
     {
@@ -88,8 +105,8 @@ public sealed partial class FloatingPanelWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        _closed = true;
         StopNativeUiPen();
-        _themeSettings.Changed -= OnSystemThemeChanged;
         RootGrid.ActualThemeChanged -= OnActualThemeChanged;
     }
 }
