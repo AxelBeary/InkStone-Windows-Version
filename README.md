@@ -7,7 +7,7 @@
 **砚绘 · 为 Windows 11 打造的原生数字绘画应用**<br />
 38 波段光谱颜料混色 · Direct3D 12 绘画引擎 · WinUI 3 工作区
 
-[![Release v1.1.5](https://img.shields.io/badge/Release-v1.1.5-2563eb?style=flat-square)](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.1.5)
+[![Release v1.2.0](https://img.shields.io/badge/Release-v1.2.0-2563eb?style=flat-square)](https://github.com/aaronderek/InkStone-Windows-Version/releases/tag/v1.2.0)
 [![Windows 11 x64](https://img.shields.io/badge/Windows%2011-24H2%2B%20%C2%B7%20x64-111827?style=flat-square)](#下载与安装)
 [![WinUI 3 and Direct3D 12](https://img.shields.io/badge/WinUI%203-Direct3D%2012-0078d4?style=flat-square)](#从源码构建与验证)
 [![MIT License](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](LICENSE)
@@ -22,19 +22,27 @@
 
 ## 下载与安装
 
-**[下载 v1.1.5 Windows x64 安装包](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.5/InkStone-1.1.5-Windows-x64-Setup.exe)** · [SHA-256 校验文件](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.1.5/InkStone-1.1.5-Windows-x64-Setup.exe.sha256) · [发行说明](docs/releases/1.1.5.md)
+**[下载 v1.2.0 Windows x64 安装包](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.2.0/InkStone-1.2.0-Windows-x64-Setup.exe)** · [SHA-256 校验文件](https://github.com/aaronderek/InkStone-Windows-Version/releases/download/v1.2.0/InkStone-1.2.0-Windows-x64-Setup.exe.sha256) · [发行说明](docs/releases/v1.2.0.md)
 
-1. 双击 `InkStone-1.1.5-Windows-x64-Setup.exe`，按安装向导选择目录和桌面快捷方式。
+1. 双击 `InkStone-1.2.0-Windows-x64-Setup.exe`，按安装向导选择目录和桌面快捷方式。
 2. 从「开始」菜单打开 **InkStone Windows Version**。更新时运行新版安装包即可。可在 Windows 的「已安装的应用」中卸载。
 
 需要 **Windows 11 24H2 或更高版本、x64 处理器**，建议使用支持 **Direct3D 12 Feature Level 12_0** 的 GPU 和最新驱动。安装按当前用户完成，包含 .NET 和 Windows App SDK 运行时。作品库保存于 `%LOCALAPPDATA%\InkStone`，卸载会保留作品。
 
 > [!NOTE]
-> v1.1.5 安装包未进行 Authenticode 签名，Windows SmartScreen 可能会提示发布者未知。要核对下载文件，可在下载目录运行以下 PowerShell 命令。结果应与上方校验文件中的 SHA-256 一致，字母大小写不影响比对。
+> v1.2.0 安装包未进行 Authenticode 签名，Windows SmartScreen 可能会提示发布者未知。要核对下载文件，可在下载目录运行以下 PowerShell 命令。结果应与上方校验文件中的 SHA-256 一致，字母大小写不影响比对。
 >
 > ```powershell
-> (Get-FileHash .\InkStone-1.1.5-Windows-x64-Setup.exe -Algorithm SHA256).Hash
+> (Get-FileHash .\InkStone-1.2.0-Windows-x64-Setup.exe -Algorithm SHA256).Hash
 > ```
+
+## 1.2.0 更新
+
+- **透明色擦除与笔刷库橡皮**：按 **C** 一键切换透明擦除或将背景色设为透明配合 **X** 交换，直接用当前画笔完整纹理与压感擦除；按 **E** 切至橡皮后可在笔刷库中任选任意笔刷并一键「同步画笔」，支持 Windows Ink 与 Wintab 双路径笔尾橡皮。
+- **吸管单层精准取色**：吸管底栏新增「所有图层 / 当前图层」切换（**Shift + I**），按住 **Alt** 临时取色同样生效，叠色阴影下直接拾取底层本色。
+- **自定义快捷键管理器与按住拖动调笔尖**：按 **Ctrl + ,** 或打开「帮助 → 键盘快捷键…」自定义全部 88 项命令与 4 套 Windows 内置方案（含无需 `Right Ctrl` 的左手绘图方案），支持硬件扫描码、中文 IME/AltGr 兼容、内联冲突替换/交换与 JSON 导入导出；画布内默认按住 **Alt + 右键拖动**（兼容数位笔侧键；CSP 方案为 **Ctrl + Alt + 拖动**）水平调笔尖大小、垂直调硬度。
+- **v1.2.0 砚绘新特性引导**：升级首次启动自动展示，随时可在「帮助 → 砚绘新特性」重温。
+- **稳定性、性能与问题修复（#10–#20）**：统一「文件 → 退出」与关闭窗口的保存/另存为/放弃确认保护；修复隔行扫描 Adam7 PNG 导入与 `.inkstone` 有界 LZFSE 解码；图层不透明度拖动合并为单步撤销并跳过隐藏作品库重建；默认启用后台撤销归档、后台线程分批 GPU 保存、真分带导出、空闲 3 秒锁外恢复快照、G-Sync 友好渲染错误退避重试与 WinUI 3 退出稳定性加固。完整变更见[发行说明](docs/releases/v1.2.0.md)。
 
 ## 1.1.5 更新
 
@@ -101,18 +109,22 @@
 
 ## 常用快捷键
 
+可在「帮助 → 键盘快捷键…」（**Ctrl + ,**）中自定义全部 88 项快捷键，或一键切换砚绘默认、左手绘图、Clip Studio Paint 与 Photoshop 4 套 Windows 方案。以下为「砚绘默认」常用键位：
+
 | 操作 | 快捷键 |
 | --- | --- |
 | 画笔、橡皮、涂抹、吸管、柳叶笔 | B、E、S、I、K |
-| 柳叶笔铺色 / 擦除 | Shift + K |
+| 透明色擦除、交换前背景、默认黑白 | C、X、D |
+| 吸管切换所有/当前图层、柳叶铺色/擦除 | Shift + I、Shift + K |
 | 套索、魔棒、移动、液化、自由变换 | L、W、V、Q、Ctrl + T |
-| 临时取色、平移、旋转画布 | Alt、空格 + 拖动、R + 拖动 |
+| 临时取色、平移、旋转画布 | Alt、空格 + 拖动、R + 拖动（备用 Shift + 空格 + 拖动） |
+| 按住拖动调笔尖（水平大小 / 垂直硬度） | Alt + 右键拖动（CSP 方案：Ctrl + Alt + 拖动） |
 | 缩放画布 | Z，然后上下拖动 |
-| 笔尖或液化直径、不透明度 | [ / ]、数字 1–9 或 0 |
-| 适合窗口、实际像素 | Ctrl + 0、Ctrl + 1 |
+| 笔尖或液化直径、硬度、不透明度 | [ / ]、Shift + [ / ]、数字 1–9 或 0 |
+| 适合窗口、实际像素、全屏切换 | Ctrl + 0、Ctrl + 1、F11 |
 | 撤销、重做、保存 | Ctrl + Z、Ctrl + Shift + Z、Ctrl + S |
-| 新建图层、复制图层、向下合并 | Ctrl + Shift + N、Ctrl + J、Ctrl + E |
-| 检查器、笔刷库、笔刷设置 | Ctrl + Alt + I、Ctrl + Shift + B、Ctrl + Alt + B |
+| 新建图层、复制图层、向下合并、锁定透明 | Ctrl + Shift + N、Ctrl + J、Ctrl + E、/ |
+| 检查器、笔刷库、笔刷设置、快捷键管理 | Ctrl + Alt + I、Ctrl + Shift + B、Ctrl + Alt + B、Ctrl + , |
 | 应用变换、取消 | Enter、Esc |
 
 ## 性能基准与引擎架构
@@ -123,7 +135,7 @@
 
 ## 从源码构建与验证
 
-当前源码构建 1.1.5。要构建与上方安装包对应的版本，请使用 [v1.1.5 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.1.5)。
+当前源码构建 1.2.0。要构建对应发行版本，请使用 [v1.2.0 标签下的源码](https://github.com/aaronderek/InkStone-Windows-Version/tree/v1.2.0)。
 
 需要 PowerShell 7、.NET SDK 10.0.301+、Rust 1.94+（`x86_64-pc-windows-msvc`）、Visual Studio C++ Build Tools 和 Windows 11 SDK 10.0.26100.0（含 `dxc.exe`）。构建安装包还需 Inno Setup 6，并将 `ISCC.exe` 加入 `PATH` 或传给 `-InnoCompiler`。
 

@@ -52,6 +52,11 @@ public sealed partial class LayersPanel : UserControl
     public LayersPanel()
     {
         InitializeComponent();
+        // WinUI 3 Slider marks pointer events handled internally; subscribe with handledEventsToo: true
+        // so dragging opacity collapses into a single undo entry while keyboard nudges still record undo.
+        LayerOpacitySlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnOpacitySliderPointerPressed), handledEventsToo: true);
+        LayerOpacitySlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnOpacitySliderPointerReleased), handledEventsToo: true);
+        LayerOpacitySlider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(OnOpacitySliderCaptureLost), handledEventsToo: true);
         ActualThemeChanged += (_, _) =>
         {
             _rowThemeChanged = true;
@@ -132,6 +137,7 @@ public sealed partial class LayersPanel : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        FinishOpacityDrag();
         if (_viewModel != null)
         {
             _viewModel.StateSynced -= OnViewModelStateSynced;
@@ -755,7 +761,7 @@ public sealed partial class LayersPanel : UserControl
 
     private void BeginOpacityDrag()
     {
-        if (_viewModel == null || _viewModel.ActiveLayerId == Guid.Empty) return;
+        if (_draggingOpacity || _viewModel == null || _viewModel.ActiveLayerId == Guid.Empty) return;
         _draggingOpacity = true;
         _viewModel.BeginLayerOpacityDrag(_viewModel.ActiveLayerId);
     }

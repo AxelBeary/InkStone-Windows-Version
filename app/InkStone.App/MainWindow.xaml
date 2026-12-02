@@ -7,9 +7,7 @@
 
     <Grid
         x:Name="WindowRootGrid"
-        Background="{ThemeResource WindowSurfaceBrush}"
-        PreviewKeyDown="WindowRootGrid_PreviewKeyDown"
-        KeyUp="WindowRootGrid_KeyUp">
+        Background="{ThemeResource WindowSurfaceBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -55,7 +53,7 @@
                     Click="GalleryToggle_Click"
                     AutomationProperties.AutomationId="BtnTitleBarGallery"
                     AutomationProperties.Name="打开作品库"
-                    ToolTipService.ToolTip="作品库 (Ctrl+Shift+G)">
+                    ToolTipService.ToolTip="作品库">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon Glyph="&#xE80A;" FontSize="13" />
                         <TextBlock Text="图库" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
@@ -134,7 +132,7 @@
                     Click="Undo_Click"
                     AutomationProperties.AutomationId="BtnTitleUndo"
                     AutomationProperties.Name="撤销"
-                    ToolTipService.ToolTip="撤销 (Ctrl+Z)" />
+                    ToolTipService.ToolTip="撤销" />
                 <AppBarButton
                     x:Name="RedoButton"
                     Icon="Redo"
@@ -142,7 +140,7 @@
                     Click="Redo_Click"
                     AutomationProperties.AutomationId="BtnTitleRedo"
                     AutomationProperties.Name="重做"
-                    ToolTipService.ToolTip="重做 (Ctrl+Shift+Z)" />
+                    ToolTipService.ToolTip="重做" />
 
                 <AppBarSeparator />
 
@@ -153,14 +151,14 @@
                     Click="Save_Click"
                     AutomationProperties.AutomationId="BtnTitleSave"
                     AutomationProperties.Name="保存画稿"
-                    ToolTipService.ToolTip="保存画稿 (Ctrl+S)" />
+                    ToolTipService.ToolTip="保存画稿" />
                 <AppBarButton
                     x:Name="ExportButton"
                     Label="导出"
                     Click="Export_Click"
                     AutomationProperties.AutomationId="BtnTitleExport"
                     AutomationProperties.Name="导出"
-                    ToolTipService.ToolTip="导出 PNG / JPEG / 画稿 (Ctrl+Alt+Shift+E)">
+                    ToolTipService.ToolTip="导出 PNG / JPEG / 画稿">
                     <AppBarButton.Icon>
                         <FontIcon Glyph="&#xEDE1;" />
                     </AppBarButton.Icon>
@@ -174,7 +172,7 @@
                     Click="InspectorToggle_Click"
                     AutomationProperties.AutomationId="BtnTitleInspector"
                     AutomationProperties.Name="显示或隐藏检查器"
-                    ToolTipService.ToolTip="显示或隐藏检查器 (Ctrl+Alt+I)">
+                    ToolTipService.ToolTip="显示或隐藏检查器">
                     <AppBarToggleButton.Icon>
                         <FontIcon Glyph="&#xE8A0;" />
                     </AppBarToggleButton.Icon>
@@ -184,94 +182,48 @@
             <CommandBar.Content>
                 <MenuBar x:Name="StudioMenuBar" VerticalAlignment="Center" Background="Transparent">
                     <MenuBarItem Title="文件">
-                        <MenuFlyoutItem Text="新建画布…" Click="MenuNewCanvas_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="N" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="打开或导入 PSD / 图片…" Click="MenuOpenImport_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="O" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="添加图片为图层…" Click="MenuPlaceImage_Click" />
-                        <MenuFlyoutItem Text="画布属性…" Click="MenuCanvasProperties_Click" />
-                        <MenuFlyoutItem Text="返回作品库" Click="GalleryToggle_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="G" Modifiers="Control,Shift" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
+                        <MenuFlyoutItem x:Name="MenuFileNew" Text="新建画布…" Click="MenuNewCanvas_Click" />
+                        <MenuFlyoutItem x:Name="MenuFileOpen" Text="打开或导入 PSD / 图片…" Click="MenuOpenImport_Click" />
+                        <MenuFlyoutItem x:Name="MenuFilePlaceImage" Text="添加图片为图层…" Click="MenuPlaceImage_Click" />
+                        <MenuFlyoutItem x:Name="MenuFileCanvasProperties" Text="画布属性…" Click="MenuCanvasProperties_Click" />
+                        <MenuFlyoutItem x:Name="MenuFileReturnGallery" Text="返回作品库" Click="GalleryToggle_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="保存画稿" Click="Save_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="S" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="另存为…" Click="MenuSaveAs_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="S" Modifiers="Control,Shift" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="导出 PNG / JPEG…" Click="Export_Click" />
+                        <MenuFlyoutItem x:Name="MenuFileSave" Text="保存画稿" Click="Save_Click" />
+                        <MenuFlyoutItem x:Name="MenuFileSaveAs" Text="另存为…" Click="MenuSaveAs_Click" />
+                        <MenuFlyoutItem x:Name="MenuFileExport" Text="导出 PNG / JPEG…" Click="Export_Click" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Text="退出砚绘" Click="MenuExit_Click" />
                     </MenuBarItem>
 
                     <MenuBarItem Title="编辑">
-                        <MenuFlyoutItem Text="撤销" Click="Undo_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="Z" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="重做" Click="Redo_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="Z" Modifiers="Control,Shift" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
+                        <MenuFlyoutItem x:Name="MenuEditUndo" Text="撤销" Click="Undo_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditRedo" Text="重做" Click="Redo_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="剪切" Click="MenuCut_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="X" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="复制" Click="MenuCopy_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="C" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="粘贴" Click="MenuPaste_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="V" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="搜索…" Click="MenuSearch_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="F" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="剪切" KeyboardAcceleratorTextOverride="Ctrl+X" Click="MenuCut_Click" />
+                        <MenuFlyoutItem Text="复制" KeyboardAcceleratorTextOverride="Ctrl+C" Click="MenuCopy_Click" />
+                        <MenuFlyoutItem Text="粘贴" KeyboardAcceleratorTextOverride="Ctrl+V" Click="MenuPaste_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditSearch" Text="搜索…" Click="MenuSearch_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="用前景色填充 (Alt+Delete)" Click="MenuFillFg_Click" />
-                        <MenuFlyoutItem Text="用背景色填充" Click="MenuFillBg_Click" />
-                        <MenuFlyoutItem Text="清除选中像素 (Delete)" Click="MenuClearPixels_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditFillFg" Text="用前景色填充" Click="MenuFillFg_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditFillBg" Text="用背景色填充" Click="MenuFillBg_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditClearPixels" Text="清除选中像素" Click="MenuClearPixels_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="自由变换" Click="MenuTransform_Click">
-                            <MenuFlyoutItem.KeyboardAccelerators>
-                                <KeyboardAccelerator Key="T" Modifiers="Control" IsEnabled="False" />
-                            </MenuFlyoutItem.KeyboardAccelerators>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="水平翻转" Click="MenuTransformFlipH_Click" />
-                        <MenuFlyoutItem Text="垂直翻转" Click="MenuTransformFlipV_Click" />
-                        <MenuFlyoutItem Text="顺时针旋转 90°" Click="MenuTransformRot90_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditTransform" Text="自由变换" Click="MenuTransform_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditTransformFlipH" Text="水平翻转" Click="MenuTransformFlipH_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditTransformFlipV" Text="垂直翻转" Click="MenuTransformFlipV_Click" />
+                        <MenuFlyoutItem x:Name="MenuEditTransformRot90" Text="顺时针旋转 90°" Click="MenuTransformRot90_Click" />
                     </MenuBarItem>
 
                     <MenuBarItem Title="图层">
-                        <MenuFlyoutItem Text="新建图层 (Ctrl+Shift+N)" Click="MenuAddLayer_Click" />
-                        <MenuFlyoutItem Text="新建空组" Click="MenuAddGroup_Click" />
-                        <MenuFlyoutItem Text="从当前图层建立组 (Ctrl+G)" Click="MenuGroupActive_Click" />
-                        <MenuFlyoutItem Text="复制图层 (Ctrl+J)" Click="MenuDuplicateLayer_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerNew" Text="新建图层" Click="MenuAddLayer_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerNewGroup" Text="新建空组" Click="MenuAddGroup_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerGroupActive" Text="从当前图层建立组" Click="MenuGroupActive_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerToggleVisible" Text="显示或隐藏当前图层" Click="MenuLayerToggleVisible_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerDuplicate" Text="复制图层" Click="MenuDuplicateLayer_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerRename" Text="重命名图层…" Click="MenuLayerRename_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="上移一层" Click="MenuShiftLayerUp_Click" />
-                        <MenuFlyoutItem Text="下移一层" Click="MenuShiftLayerDown_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerMoveUp" Text="上移一层" Click="MenuShiftLayerUp_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerMoveDown" Text="下移一层" Click="MenuShiftLayerDown_Click" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutSubItem Text="图层蒙版">
                             <MenuFlyoutItem Text="显示全部" Click="MenuMaskWhite_Click" />
@@ -279,65 +231,72 @@
                             <MenuFlyoutItem Text="显示选区" Click="MenuMaskRevealSel_Click" />
                             <MenuFlyoutItem Text="隐藏选区" Click="MenuMaskHideSel_Click" />
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="单独查看蒙版" Click="MenuMaskSolo_Click" />
+                            <MenuFlyoutItem x:Name="MenuLayerMaskSolo" Text="单独查看蒙版" Click="MenuMaskSolo_Click" />
                             <MenuFlyoutItem Text="反相蒙版" Click="MenuMaskInvert_Click" />
-                            <MenuFlyoutItem Text="启用/停用蒙版" Click="MenuMaskToggle_Click" />
+                            <MenuFlyoutItem x:Name="MenuLayerMaskToggle" Text="启用/停用蒙版" Click="MenuMaskToggle_Click" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="应用蒙版" Click="MenuMaskApply_Click" />
                             <MenuFlyoutItem Text="移除蒙版" Click="MenuMaskDiscard_Click" />
                         </MenuFlyoutSubItem>
-                        <MenuFlyoutItem Text="创建/释放剪切蒙版 (Ctrl+Alt+G)" Click="MenuToggleClip_Click" />
-                        <MenuFlyoutItem Text="锁定透明像素 (/)" Click="MenuToggleAlphaLock_Click" />
-                        <MenuFlyoutItem Text="渐变映射…" Click="MenuGradientMap_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerToggleClip" Text="创建/释放剪切蒙版" Click="MenuToggleClip_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerToggleAlphaLock" Text="锁定透明像素" Click="MenuToggleAlphaLock_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerGradientMap" Text="渐变映射…" Click="MenuGradientMap_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="向下合并 (Ctrl+E)" Click="MenuMergeDown_Click" />
-                        <MenuFlyoutItem Text="合并当前组" Click="MenuMergeGroup_Click" />
-                        <MenuFlyoutItem Text="合并可见图层 (Ctrl+Shift+E)" Click="MenuMergeVisible_Click" />
-                        <MenuFlyoutItem Text="删除图层" Click="MenuDeleteLayer_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerMergeDown" Text="向下合并" Click="MenuMergeDown_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerMergeGroup" Text="合并当前组" Click="MenuMergeGroup_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerMergeVisible" Text="合并可见图层" Click="MenuMergeVisible_Click" />
+                        <MenuFlyoutItem x:Name="MenuLayerDelete" Text="删除图层" Click="MenuDeleteLayer_Click" />
                     </MenuBarItem>
 
                     <MenuBarItem Title="工具">
-                        <MenuFlyoutItem Text="画笔 (B)" Tag="Brush" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="涂抹 (S)" Tag="Smudge" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="橡皮擦 (E)" Tag="Eraser" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="柳叶笔 (K)" Tag="Willow" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="油漆桶 (G)" Tag="Bucket" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="渐变 (Shift+G)" Tag="Gradient" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="吸管 (I)" Tag="Picker" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="套索 (L)" Tag="Lasso" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="魔棒 (W)" Tag="Wand" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="移动 (V)" Tag="Move" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="抓手 (H)" Tag="Hand" Click="MenuTool_Click" />
-                        <MenuFlyoutItem Text="缩放 (Z)" Tag="Zoom" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolBrush" Text="画笔" Tag="Brush" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolSmudge" Text="涂抹" Tag="Smudge" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolEraser" Text="橡皮擦" Tag="Eraser" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolWillow" Text="柳叶笔" Tag="Willow" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolBucket" Text="油漆桶" Tag="Bucket" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolGradient" Text="渐变" Tag="Gradient" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolPicker" Text="吸管" Tag="Picker" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolLasso" Text="套索" Tag="Lasso" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolWand" Text="魔棒" Tag="Wand" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolMove" Text="移动" Tag="Move" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolLiquify" Text="液化" Tag="Liquify" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolTransform" Text="自由变换" Click="MenuTransform_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolHand" Text="抓手" Tag="Hand" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolZoom" Text="缩放" Tag="Zoom" Click="MenuTool_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="打开笔刷库 (Ctrl+Shift+B)" Click="MenuBrushLibrary_Click" />
-                        <MenuFlyoutItem Text="显示笔刷参数 (Ctrl+Alt+B)" Click="MenuBrushParams_Click" />
-                        <MenuFlyoutItem Text="交换前景色与背景色 (X)" Click="MenuSwapColors_Click" />
-                        <MenuFlyoutItem Text="重置默认黑白 (D)" Click="MenuResetColors_Click" />
+                        <MenuFlyoutItem x:Name="MenuBrushLibrary" Text="打开笔刷库" Click="MenuBrushLibrary_Click" />
+                        <MenuFlyoutItem x:Name="MenuBrushParams" Text="显示笔刷参数" Click="MenuBrushParams_Click" />
+                        <MenuFlyoutItem x:Name="MenuSyncEraser" Text="橡皮擦同步当前画笔" Click="MenuSyncEraser_Click" />
+                        <ToggleMenuFlyoutItem x:Name="MenuEyedropperCurrentLayer" Text="吸管仅取样当前图层" Click="MenuEyedropperCurrentLayer_Click" />
+                        <MenuFlyoutSeparator />
+                        <ToggleMenuFlyoutItem x:Name="MenuToggleTransparentFg" Text="透明色（画笔橡皮模式）" Click="MenuToggleTransparentFg_Click" />
+                        <ToggleMenuFlyoutItem x:Name="MenuToggleTransparentBg" Text="将背景色设为透明" Click="MenuToggleTransparentBg_Click" />
+                        <MenuFlyoutItem x:Name="MenuSwapColors" Text="交换前景色与背景色" Click="MenuSwapColors_Click" />
+                        <MenuFlyoutItem x:Name="MenuResetColors" Text="重置默认黑白" Click="MenuResetColors_Click" />
                     </MenuBarItem>
 
                     <MenuBarItem Title="选择">
-                        <MenuFlyoutItem Text="全选 (Ctrl+A)" Click="MenuSelectAll_Click" />
-                        <MenuFlyoutItem Text="取消选择 (Ctrl+D)" Click="MenuClearSelection_Click" />
-                        <MenuFlyoutItem Text="反向 (Ctrl+Shift+I)" Click="MenuInvertSelection_Click" />
-                        <MenuFlyoutItem Text="载入当前图层像素" Click="MenuSelectAlpha_Click" />
-                        <MenuFlyoutItem Text="羽化 / 扩展选区…" Click="MenuRefineSelection_Click" />
+                        <MenuFlyoutItem Text="全选" KeyboardAcceleratorTextOverride="Ctrl+A" Click="MenuSelectAll_Click" />
+                        <MenuFlyoutItem x:Name="MenuSelectionDeselect" Text="取消选择" Click="MenuClearSelection_Click" />
+                        <MenuFlyoutItem x:Name="MenuSelectionInvert" Text="反向" Click="MenuInvertSelection_Click" />
+                        <MenuFlyoutItem x:Name="MenuSelectionLoadAlpha" Text="载入当前图层像素" Click="MenuSelectAlpha_Click" />
+                        <MenuFlyoutItem x:Name="MenuSelectionRefine" Text="羽化 / 扩展选区…" Click="MenuRefineSelection_Click" />
                     </MenuBarItem>
 
                     <MenuBarItem Title="视图">
-                        <MenuFlyoutItem Text="适合窗口 (Ctrl+0)" Click="MenuFit_Click" />
-                        <MenuFlyoutItem Text="实际像素 (Ctrl+1)" Click="MenuActual_Click" />
-                        <MenuFlyoutItem Text="放大 (Ctrl+=)" Click="MenuZoomIn_Click" />
-                        <MenuFlyoutItem Text="缩小 (Ctrl+-)" Click="MenuZoomOut_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewFit" Text="适合窗口" Click="MenuFit_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewActual" Text="实际像素" Click="MenuActual_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewZoomIn" Text="放大" Click="MenuZoomIn_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewZoomOut" Text="缩小" Click="MenuZoomOut_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="水平翻转视图 (F)" Click="MenuFlipH_Click" />
-                        <MenuFlyoutItem Text="垂直翻转视图 (Shift+F)" Click="MenuFlipV_Click" />
-                        <MenuFlyoutItem Text="向左旋转 15° (,)" Click="MenuRotateLeft_Click" />
-                        <MenuFlyoutItem Text="向右旋转 15° (.)" Click="MenuRotateRight_Click" />
-                        <MenuFlyoutItem Text="重置旋转与翻转 (\)" Click="MenuResetOrientation_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewFlipH" Text="水平翻转视图" Click="MenuFlipH_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewFlipV" Text="垂直翻转视图" Click="MenuFlipV_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewRotateLeft" Text="向左旋转 15°" Click="MenuRotateLeft_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewRotateRight" Text="向右旋转 15°" Click="MenuRotateRight_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewResetOrientation" Text="重置旋转与翻转" Click="MenuResetOrientation_Click" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="显示或隐藏检查器 (Ctrl+Alt+I)" Click="InspectorToggle_Click" />
-                        <MenuFlyoutItem Text="参考图窗口…" Click="MenuReferenceImage_Click"
+                        <MenuFlyoutItem x:Name="MenuViewInspector" Text="显示或隐藏检查器" Click="InspectorToggle_Click" />
+                        <MenuFlyoutItem x:Name="MenuReferenceImage" Text="参考图窗口…" Click="MenuReferenceImage_Click"
                             AutomationProperties.AutomationId="MenuReferenceImage" />
                         <MenuFlyoutSubItem Text="悬浮工具面板">
                             <MenuFlyoutItem Text="悬浮颜色面板" Tag="Color" Click="MenuDetachPanel_Click" />
@@ -351,11 +310,16 @@
                             <MenuFlyoutItem Text="浅色" Tag="Light" Click="MenuTheme_Click" />
                             <MenuFlyoutItem Text="深色" Tag="Dark" Click="MenuTheme_Click" />
                         </MenuFlyoutSubItem>
-                        <MenuFlyoutItem Text="全屏切换 (F11)" Click="MenuFullscreen_Click" />
+                        <MenuFlyoutItem x:Name="MenuViewFullscreen" Text="全屏切换" Click="MenuFullscreen_Click" />
                     </MenuBarItem>
 
                     <MenuBarItem Title="帮助">
-                        <MenuFlyoutItem Text="键盘快捷键…" Click="MenuShortcuts_Click" />
+                        <MenuFlyoutItem x:Name="MenuWhatsNew" Text="砚绘新特性" Click="MenuWhatsNew_Click"
+                            AutomationProperties.AutomationId="MenuWhatsNew" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="MenuShortcuts" Text="键盘快捷键…" KeyboardAcceleratorTextOverride="Ctrl+," Click="MenuShortcuts_Click"
+                            AutomationProperties.AutomationId="MenuShortcuts" />
+                        <MenuFlyoutSeparator />
                         <MenuFlyoutItem x:Name="PenCompatibilityItem" Text="启动兼容模式" Click="MenuPenCompatibility_Click"
                             AutomationProperties.AutomationId="MenuPenCompatibility" />
                         <MenuFlyoutItem Text="关于砚绘 InkStone" Click="MenuAbout_Click"

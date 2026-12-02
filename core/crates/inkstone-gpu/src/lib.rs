@@ -85,6 +85,7 @@ pub struct GpuInfo {
     pub rgba16f_typed_uav_load: bool,
     pub r16f_typed_uav_load: bool,
     pub rgba32f_typed_uav_load: bool,
+    pub coverage_format: String,
     pub using_pingpong_fallback: bool,
     pub recommended_budget_bytes: u64,
 }
@@ -108,6 +109,7 @@ impl GpuInfo {
                 "\"rgba16fTypedUavLoad\":{},",
                 "\"r16fTypedUavLoad\":{},",
                 "\"rgba32fTypedUavLoad\":{},",
+                "\"coverageFormat\":\"{}\",",
                 "\"usingPingPongFallback\":{},",
                 "\"recommendedBudgetBytes\":{}",
                 "}}"
@@ -122,6 +124,7 @@ impl GpuInfo {
             self.rgba16f_typed_uav_load,
             self.r16f_typed_uav_load,
             self.rgba32f_typed_uav_load,
+            self.coverage_format,
             self.using_pingpong_fallback,
             self.recommended_budget_bytes,
         )

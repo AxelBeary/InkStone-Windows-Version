@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using InkStone.App.Native;
+using InkStone.App.Shortcuts;
 
 namespace InkStone.App.Models;
 
@@ -17,24 +19,19 @@ namespace InkStone.App.Models;
 public sealed partial class StudioViewModel : ObservableObject, IDisposable
 {
     private readonly Dictionary<string, BrushPresetModel> _presetById = new(StringComparer.Ordinal);
-    private readonly Dictionary<InkBrushFamily, float> _familySizes = new()
-    {
-        [InkBrushFamily.Hard] = 36f,
-        [InkBrushFamily.Air] = 128f,
-        [InkBrushFamily.Nineteen] = 19f,
-        [InkBrushFamily.Bristle] = 64f,
-        [InkBrushFamily.Pencil] = 8f,
-    };
 
     private float _smudgeSize = 94f;
     public const int MinLiquifyDiameter = 8;
     public const int MaxLiquifyDiameter = 1024;
     public InkLiquifyMode LiquifyMode { get; private set; }
     public int LiquifyDiameter { get; private set; } = 180;
-    private (RgbColor Foreground, RgbColor Background)? _savedPaintingColors;
-    private (RgbColor Foreground, RgbColor Background) _maskColors = (RgbColor.FromHex(0x000000), RgbColor.FromHex(0xFFFFFF));
     private readonly HashSet<Guid> _foldedLayerIds = [];
     private readonly HashSet<StudioPanelKind> _detachedPanels = [];
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
+    private int _saveInProgress;
+    private ulong _lastObservedRevision;
+
+    public bool IsSavingDocument => Volatile.Read(ref _saveInProgress) > 0;
 
     public InkStoneSession Session { get; }
 
@@ -43,6 +40,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         Session = new InkStoneSession();
         var uiQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         StartRecoveryTimer(uiQueue);
+        InitializeWorkspaceSaveTimer(uiQueue);
         Session.NotificationReceived += msg =>
         {
             if (uiQueue == null || uiQueue.HasThreadAccess) RaiseNotification(msg);
@@ -55,6 +53,10 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         InitializeFactoryBrushPresets();
         LoadCustomBrushPresets();
         LoadWorkspaceState();
+        ApplyRecipeToActiveFields(ActiveTool == InkTool.Eraser ? StoredEraserRecipe : StoredBrushRecipe);
+        Session.SetForegroundColor(ForegroundColor);
+        Session.SetBackgroundColor(BackgroundColor);
+        ShortcutDisplayProvider = ShortcutStore.Shared;
         ApplyActiveBrushToEngine();
         RefreshTemplates(2560, 1440);
         SyncFromEngine();
@@ -64,7 +66,9 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _recoveryTimer?.Stop();
-        SaveWorkspaceState();
+        _workspaceSaveTimer?.Stop();
+        ShortcutDisplayProvider = null;
+        FlushWorkspaceState();
         Session.Dispose();
     }
 
@@ -383,6 +387,11 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     {
         if (Session.TryGetDocumentInfo(out InkDocumentInfo info))
         {
+            if (info.Revision != _lastObservedRevision)
+            {
+                _lastObservedRevision = info.Revision;
+                MarkUserActivity();
+            }
             DocumentWidth = info.Width;
             DocumentHeight = info.Height;
             DocumentDpi = info.Dpi;
@@ -396,46 +405,47 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             CanUndo = info.CanUndo != 0;
             CanRedo = info.CanRedo != 0;
 
-            if (IsEditingMask && _savedPaintingColors == null)
+            bool maskSwitched = _colorState.SyncEditingMask(IsEditingMask);
+            if (maskSwitched)
             {
-                _savedPaintingColors = (ForegroundColor, BackgroundColor);
-                ForegroundColor = _maskColors.Foreground;
-                BackgroundColor = _maskColors.Background;
+                SyncColorPropertiesFromState();
                 Session.SetForegroundColor(ForegroundColor);
                 Session.SetBackgroundColor(BackgroundColor);
-            }
-            else if (!IsEditingMask && _savedPaintingColors is { } saved)
-            {
-                _maskColors = (ForegroundColor, BackgroundColor);
-                _savedPaintingColors = null;
-                ForegroundColor = saved.Foreground;
-                BackgroundColor = saved.Background;
-                Session.SetForegroundColor(ForegroundColor);
-                Session.SetBackgroundColor(BackgroundColor);
+                RefreshDynamicGradientStopsIfPreset();
+                CursorOverlayInvalidated?.Invoke();
             }
         }
 
-        var (undoLabel, redoLabel) = Session.GetHistoryLabels();
-        UndoTooltip = string.IsNullOrEmpty(undoLabel) ? "撤销 (Ctrl+Z)" : $"撤销 {undoLabel} (Ctrl+Z)";
-        RedoTooltip = string.IsNullOrEmpty(redoLabel) ? "重做 (Ctrl+Shift+Z)" : $"重做 {redoLabel} (Ctrl+Shift+Z)";
+        RefreshHistoryTooltips();
 
         RebuildLayerList();
 
         OnPropertyChanged(nameof(DocumentSubtitle));
         OnPropertyChanged(nameof(WindowTitleText));
         OnPropertyChanged(nameof(ActiveLayer));
+        OnPropertyChanged(nameof(IsActiveLayerEffectivelyVisible));
+        OnPropertyChanged(nameof(IsActiveLayerAlphaLocked));
         StateSynced?.Invoke();
     }
 
     private void RebuildLayerList()
     {
         InkLayerDesc[] raw = Session.ListLayers();
+        _rawLayerVisibleById.Clear();
+        _rawLayerParentById.Clear();
+        _rawLayerAlphaLockById.Clear();
+        _rawLayerKindById.Clear();
         // Native returns bottom-to-top root order, depth-first.
         // Build hierarchical display list (top-to-bottom within each parent, honoring folded groups).
         var byParent = new Dictionary<Guid, List<InkLayerDesc>>();
         foreach (InkLayerDesc desc in raw)
         {
+            Guid lid = desc.Id.ToGuid();
             Guid pid = desc.ParentId.ToGuid();
+            _rawLayerVisibleById[lid] = desc.Visible != 0;
+            _rawLayerParentById[lid] = pid;
+            _rawLayerAlphaLockById[lid] = desc.AlphaLock != 0;
+            _rawLayerKindById[lid] = desc.Kind;
             if (!byParent.TryGetValue(pid, out var list))
             {
                 list = [];
@@ -510,14 +520,18 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         SmudgeDither = SmudgeDither ? (byte)1 : (byte)0,
     };
 
-    public InkEraserSettings BuildNativeEraserSettings() => new()
+    public InkEraserSettings BuildNativeEraserSettings()
     {
-        Size = EraserSize,
-        Opacity = EraserOpacity,
-        Hardness = EraserHardness,
-        PressureSizeEnabled = EraserPressureSize ? (byte)1 : (byte)0,
-        PressureOpacityEnabled = EraserPressureOpacity ? (byte)1 : (byte)0,
-    };
+        var er = CurrentEraserRecipe;
+        return new InkEraserSettings
+        {
+            Size = er.Size,
+            Opacity = er.Opacity,
+            Hardness = er.Profile.Hardness,
+            PressureSizeEnabled = er.Profile.PressureSizeEnabled,
+            PressureOpacityEnabled = er.Profile.PressureOpacityEnabled,
+        };
+    }
 
     public InkWandOptions BuildNativeBucketOptions() => new()
     {
@@ -551,8 +565,8 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         {
             Session.ApplyTransform();
         }
-        if (ActiveTool == InkTool.Brush) _familySizes[BrushFamily] = BrushSize;
-        else if (ActiveTool == InkTool.Smudge) _smudgeSize = BrushSize;
+
+        StashActiveBrush();
 
         LiveTipDirectionRadians = null;
         ActiveTool = tool;
@@ -561,10 +575,19 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         if (tool == InkTool.Smudge)
         {
             BrushSize = _smudgeSize;
+            SyncActivePresetLabels();
         }
-        else if (tool == InkTool.Brush && _familySizes.TryGetValue(BrushFamily, out float saved))
+        else if (tool == InkTool.Brush)
         {
-            BrushSize = saved;
+            ApplyRecipeToActiveFields(StoredBrushRecipe);
+        }
+        else if (tool == InkTool.Eraser)
+        {
+            ApplyRecipeToActiveFields(StoredEraserRecipe);
+        }
+        else
+        {
+            SyncActivePresetLabels();
         }
 
         Session.SetTool(tool);
@@ -579,6 +602,12 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         {
             UpperInspectorTabIndex = 1;
         }
+
+        OnPropertyChanged(nameof(ActiveTipSize));
+        OnPropertyChanged(nameof(ActiveTipHardness));
+        OnPropertyChanged(nameof(IsCursorDashedForActiveTool));
+        BrushPreviewInvalidated?.Invoke();
+        CursorOverlayInvalidated?.Invoke();
         NotifyCanvasRedraw();
         StateSynced?.Invoke();
     }
@@ -586,58 +615,98 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     public void SelectBrushPreset(string presetId)
     {
         if (!_presetById.TryGetValue(presetId, out var preset)) return;
-        SelectedPresetId = preset.Id;
-        SelectedPresetTitle = preset.Title;
-        BrushFamily = preset.Family;
-        BrushSize = preset.Size;
-        BrushOpacity = preset.Opacity;
-        PigmentMixing = preset.Pigment;
-        BrushProfile = preset.Profile;
-        _familySizes[BrushFamily] = BrushSize;
-        if (ActiveTool != InkTool.Brush) SelectTool(InkTool.Brush);
-        else ApplyActiveBrushToEngine();
+
+        if (ActiveTool == InkTool.Eraser)
+        {
+            StashActiveBrush();
+            SelectedEraserPresetId = preset.Id;
+            var recipe = _eraserEdits.TryGetValue(preset.Id, out var edit) ? edit : DefaultEraserRecipe(preset);
+            ApplyRecipeToActiveFields(recipe);
+            ApplyActiveBrushToEngine();
+            ScheduleWorkspaceSave();
+            BrushPreviewInvalidated?.Invoke();
+            CursorOverlayInvalidated?.Invoke();
+            StateSynced?.Invoke();
+            return;
+        }
+
+        if (ActiveTool != InkTool.Brush)
+        {
+            SelectTool(InkTool.Brush);
+        }
+        StashActiveBrush();
+        SelectedBrushPresetId = preset.Id;
+        var brushRecipe = _brushEdits.TryGetValue(preset.Id, out var brushEdit) ? brushEdit : preset.ToRecipe();
+        ApplyRecipeToActiveFields(brushRecipe);
+        ApplyActiveBrushToEngine();
+        ScheduleWorkspaceSave();
         BrushPreviewInvalidated?.Invoke();
+        CursorOverlayInvalidated?.Invoke();
         StateSynced?.Invoke();
     }
 
     public void ResetCurrentBrushPreset()
     {
-        if (SelectedPreset is { } preset)
+        if (!ActiveTool.IsBrushStroke())
         {
-            SelectBrushPreset(preset.Id);
+            SelectTool(InkTool.Brush);
+        }
+
+        if (ActiveTool == InkTool.Eraser)
+        {
+            var preset = SelectedEraserPreset;
+            _eraserEdits.Remove(preset.Id);
+            ApplyRecipeToActiveFields(DefaultEraserRecipe(preset));
+            ApplyActiveBrushToEngine();
+            ScheduleWorkspaceSave();
+            BrushPreviewInvalidated?.Invoke();
+            CursorOverlayInvalidated?.Invoke();
+            RaiseNotification($"已重置橡皮擦「{preset.Title}」");
+            StateSynced?.Invoke();
+        }
+        else
+        {
+            var preset = SelectedBrushPreset;
+            _brushEdits.Remove(preset.Id);
+            ApplyRecipeToActiveFields(preset.ToRecipe());
+            ApplyActiveBrushToEngine();
+            ScheduleWorkspaceSave();
+            BrushPreviewInvalidated?.Invoke();
+            CursorOverlayInvalidated?.Invoke();
             RaiseNotification($"已重置笔刷「{preset.Title}」");
+            StateSynced?.Invoke();
         }
     }
 
     internal void EditBrushProfile(Func<InkBrushProfile, InkBrushProfile> mutator)
     {
-        if (ActiveTool != InkTool.Brush) SelectTool(InkTool.Brush);
+        if (!ActiveTool.IsBrushStroke()) SelectTool(InkTool.Brush);
         UpdateBrushProfile(mutator);
     }
 
     public void UpdateBrushProfile(Func<InkBrushProfile, InkBrushProfile> mutator)
     {
         BrushProfile = mutator(BrushProfile);
+        StashActiveBrush();
         ApplyActiveBrushToEngine();
+        ScheduleWorkspaceSave();
+        OnPropertyChanged(nameof(ActiveTipHardness));
         BrushPreviewInvalidated?.Invoke();
+        CursorOverlayInvalidated?.Invoke();
         StateSynced?.Invoke();
     }
 
     public void SetBrushSize(float size)
     {
         float clamped = Math.Clamp(size, 1f, 512f);
-        if (ActiveTool == InkTool.Eraser)
-        {
-            EraserSize = clamped;
-        }
-        else
-        {
-            BrushSize = clamped;
-            if (ActiveTool == InkTool.Brush) _familySizes[BrushFamily] = clamped;
-            else if (ActiveTool == InkTool.Smudge) _smudgeSize = clamped;
-        }
+        BrushSize = clamped;
+        if (ActiveTool == InkTool.Smudge) _smudgeSize = clamped;
+        StashActiveBrush();
         ApplyActiveBrushToEngine();
+        ScheduleWorkspaceSave();
+        OnPropertyChanged(nameof(ActiveTipSize));
         BrushPreviewInvalidated?.Invoke();
+        CursorOverlayInvalidated?.Invoke();
         StateSynced?.Invoke();
     }
 
@@ -650,16 +719,14 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             case InkTool.Willow:
                 WillowOpacity = clamped;
                 break;
-            case InkTool.Eraser:
-                EraserOpacity = clamped;
-                ApplyActiveBrushToEngine();
-                break;
             case InkTool.Gradient:
                 GradientOpacity = clamped;
                 break;
             default:
                 BrushOpacity = clamped;
+                StashActiveBrush();
                 ApplyActiveBrushToEngine();
+                ScheduleWorkspaceSave();
                 break;
         }
         BrushPreviewInvalidated?.Invoke();
@@ -675,14 +742,14 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             SetLiquifyDiameter(LiquifyDiameter * factor);
             return;
         }
-        float current = ActiveTool == InkTool.Eraser ? EraserSize : BrushSize;
-        SetBrushSize(current * factor);
+        SetBrushSize(BrushSize * factor);
     }
 
     public void SetLiquifyMode(InkLiquifyMode mode)
     {
         if (mode == LiquifyMode) return;
         LiquifyMode = mode;
+        ScheduleWorkspaceSave();
         StateSynced?.Invoke();
     }
 
@@ -692,30 +759,25 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         int pixels = (int)Math.Round(Math.Clamp(diameter, MinLiquifyDiameter, MaxLiquifyDiameter));
         if (pixels == LiquifyDiameter) return;
         LiquifyDiameter = pixels;
+        OnPropertyChanged(nameof(ActiveTipSize));
+        ScheduleWorkspaceSave();
+        CursorOverlayInvalidated?.Invoke();
         StateSynced?.Invoke();
     }
 
     public void AdjustHardnessByDelta(float delta)
     {
-        if (ActiveTool == InkTool.Eraser)
-        {
-            EraserHardness = Math.Clamp(EraserHardness + delta, 0f, 1f);
-            ApplyActiveBrushToEngine();
-            RaiseNotification($"橡皮擦硬度 {(int)MathF.Round(EraserHardness * 100f)}%");
-            StateSynced?.Invoke();
-        }
-        else if (ActiveTool == InkTool.Brush)
-        {
-            UpdateBrushProfile(p => { p.Hardness = Math.Clamp(p.Hardness + delta, 0f, 1f); return p; });
-            RaiseNotification($"笔刷硬度 {(int)MathF.Round(BrushProfile.Hardness * 100f)}%");
-        }
+        if (!ActiveTool.IsBrushStroke()) return;
+        UpdateBrushProfile(p => { p.Hardness = Math.Clamp(p.Hardness + delta, 0f, 1f); return p; });
+        string label = ActiveTool == InkTool.Eraser ? "橡皮擦硬度" : "笔刷硬度";
+        RaiseNotification($"{label} {(int)MathF.Round(BrushProfile.Hardness * 100f)}%");
     }
 
     public void ToggleWillowMode()
     {
-        WillowMode = WillowMode == InkWillowMode.Fill ? InkWillowMode.Erase : InkWillowMode.Fill;
+        var next = WillowMode == InkWillowMode.Fill ? InkWillowMode.Erase : InkWillowMode.Fill;
+        SetWillowMode(next);
         if (ActiveTool != InkTool.Willow) SelectTool(InkTool.Willow);
-        StateSynced?.Invoke();
     }
 
     public string? SaveCurrentBrushAsCustom(string title)
@@ -743,8 +805,18 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         };
         _presetById[model.Id] = model;
         BrushPresets.Add(model);
-        SelectedPresetId = model.Id;
-        SelectedPresetTitle = model.Title;
+        if (ActiveTool == InkTool.Eraser)
+        {
+            SelectedEraserPresetId = model.Id;
+            _eraserEdits.Remove(model.Id);
+        }
+        else
+        {
+            SelectedBrushPresetId = model.Id;
+            _brushEdits.Remove(model.Id);
+        }
+        SyncActivePresetLabels();
+        ScheduleWorkspaceSave();
         RaiseNotification($"已保存自定义笔刷「{clean}」");
         StateSynced?.Invoke();
         return newId;
@@ -763,7 +835,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             }
             preset.Title = clean;
             BrushCatalogRevision++;
-            if (SelectedPresetId == presetId) SelectedPresetTitle = clean;
+            SyncActivePresetLabels();
             StateSynced?.Invoke();
         }
     }
@@ -793,7 +865,29 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             }
             _presetById.Remove(presetId);
             BrushPresets.Remove(preset);
-            if (SelectedPresetId == presetId) SelectBrushPreset("nineteen");
+            _brushEdits.Remove(presetId);
+            _eraserEdits.Remove(presetId);
+
+            if (SelectedBrushPresetId == presetId)
+            {
+                SelectedBrushPresetId = BrushDefaults.DefaultBrushPresetId;
+                if (ActiveTool == InkTool.Brush)
+                {
+                    ApplyRecipeToActiveFields(StoredBrushRecipe);
+                    ApplyActiveBrushToEngine();
+                }
+            }
+            if (SelectedEraserPresetId == presetId)
+            {
+                SelectedEraserPresetId = BrushDefaults.DefaultEraserPresetId;
+                if (ActiveTool == InkTool.Eraser)
+                {
+                    ApplyRecipeToActiveFields(StoredEraserRecipe);
+                    ApplyActiveBrushToEngine();
+                }
+            }
+            SyncActivePresetLabels();
+            ScheduleWorkspaceSave();
             StateSynced?.Invoke();
         }
     }
@@ -814,73 +908,77 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     // ── Color Actions ────────────────────────────────────────────────────────
     public void PreviewForegroundColor(RgbColor color)
     {
-        ForegroundColor = IsEditingMask ? color.Grayscale : color;
+        bool wasTransparentFg = IsTransparentForeground;
+        _colorState.PreviewForegroundColor(color);
+        SyncColorPropertiesFromState();
         // The native foreground setter also updates the active brush color.
         Session.SetForegroundColor(ForegroundColor);
+        if (wasTransparentFg)
+        {
+            RefreshDynamicGradientStopsIfPreset();
+            CursorOverlayInvalidated?.Invoke();
+            StateSynced?.Invoke();
+        }
     }
 
     public void SetForegroundColor(RgbColor color, bool remember = true)
     {
-        PreviewForegroundColor(color);
-        CommitForegroundColor(remember);
+        var result = _colorState.SetForegroundColor(color, remember);
+        ApplyColorStateChange(result, pushNative: true, scheduleSave: true);
     }
 
     public void CommitForegroundColor(bool remember = true)
     {
-        if (remember) RememberCurrentColor();
+        if (remember && _colorState.RememberCurrentColor())
+        {
+            SyncObservableRecentColors();
+        }
         RefreshDynamicGradientStopsIfPreset();
+        ScheduleWorkspaceSave();
+        CursorOverlayInvalidated?.Invoke();
         StateSynced?.Invoke();
     }
 
     public void SetBackgroundColor(RgbColor color)
     {
-        BackgroundColor = IsEditingMask ? color.Grayscale : color;
-        Session.SetBackgroundColor(BackgroundColor);
-        RefreshDynamicGradientStopsIfPreset();
-        StateSynced?.Invoke();
+        var result = _colorState.SetBackgroundColor(color);
+        ApplyColorStateChange(result, pushNative: true, scheduleSave: true);
     }
 
     public void RememberCurrentColor()
     {
-        var current = ForegroundColor;
-        for (int i = RecentColors.Count - 1; i >= 0; i--)
+        if (_colorState.RememberCurrentColor())
         {
-            if (RecentColors[i].Hex == current.Hex) RecentColors.RemoveAt(i);
+            SyncObservableRecentColors();
+            ScheduleWorkspaceSave();
         }
-        RecentColors.Insert(0, current);
-        while (RecentColors.Count > 10) RecentColors.RemoveAt(RecentColors.Count - 1);
     }
 
     [RelayCommand]
     public void SwapColors()
     {
-        var oldFg = ForegroundColor;
-        ForegroundColor = BackgroundColor;
-        BackgroundColor = oldFg;
-        Session.SwapColors();
+        var result = _colorState.SwapColors();
+        ApplyColorStateChange(result, pushNative: true, scheduleSave: true);
         ApplyActiveBrushToEngine();
-        RefreshDynamicGradientStopsIfPreset();
-        StateSynced?.Invoke();
     }
 
     [RelayCommand]
     public void ResetColors()
     {
-        ForegroundColor = RgbColor.FromHex(0x000000);
-        BackgroundColor = RgbColor.FromHex(0xFFFFFF);
-        Session.ResetColors();
+        var result = _colorState.ResetDefaultColors();
+        ApplyColorStateChange(result, pushNative: true, scheduleSave: true);
         ApplyActiveBrushToEngine();
-        RefreshDynamicGradientStopsIfPreset();
-        StateSynced?.Invoke();
     }
 
     public void AddCustomSwatch(RgbColor color)
     {
+        if (IsTransparentForeground) return;
         var custom = ColorPalettes.FirstOrDefault(p => p.IsCustom);
         if (custom == null) return;
         if (!custom.Swatches.Any(s => s.Color.Hex == color.Hex))
         {
             custom.Swatches.Add(new ColorSwatchModel(color.Hex, color));
+            ScheduleWorkspaceSave();
             StateSynced?.Invoke();
         }
     }
@@ -898,7 +996,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     {
         SelectedGradientPresetId = preset.Id;
         GradientStops.Clear();
-        foreach (var stop in preset.BuildStops(ForegroundColor, BackgroundColor))
+        foreach (var stop in preset.BuildStops(ForegroundColor, BackgroundColor, IsTransparentForeground, IsTransparentBackground))
         {
             GradientStops.Add(stop);
         }
@@ -961,38 +1059,18 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         StateSynced?.Invoke();
     }
 
-    public RgbColor SampleGradientColor(float position)
-    {
-        if (GradientStops.Count == 0) return ForegroundColor;
-        float t = GradientReversed ? 1f - position : position;
-        if (t <= GradientStops[0].Position) return GradientStops[0].Color with { A = GradientStops[0].Opacity };
-        var last = GradientStops[^1];
-        if (t >= last.Position) return last.Color with { A = last.Opacity };
-        for (int i = 1; i < GradientStops.Count; i++)
-        {
-            if (GradientStops[i].Position >= t)
-            {
-                var lo = GradientStops[i - 1];
-                var hi = GradientStops[i];
-                float f = Math.Clamp((t - lo.Position) / MathF.Max(1e-5f, hi.Position - lo.Position), 0f, 1f);
-                float a = lo.Opacity * (1f - f) + hi.Opacity * f;
-                float r = lo.Color.R * (1f - f) + hi.Color.R * f;
-                float g = lo.Color.G * (1f - f) + hi.Color.G * f;
-                float b = lo.Color.B * (1f - f) + hi.Color.B * f;
-                return new RgbColor(r, g, b, a);
-            }
-        }
-        return last.Color with { A = last.Opacity };
-    }
+    public RgbColor SampleGradientColor(float position) =>
+        GradientStopRules.SampleColor(GradientStops, GradientReversed, position, ForegroundColor);
 
     public InkGradientStop[] GetNativeGradientStops() => GradientStops.Select(s => s.ToNative()).ToArray();
 
     [RelayCommand]
     public void ApplyGradientMap()
     {
+        if (!CanApplyCurrentGradient) return;
         var nativeStops = GetNativeGradientStops();
-        var st = Session.ApplyGradient(nativeStops, GradientReversed, InkGradientOp.Map, default, default, GradientOpacity);
-        if (st == InkStatus.Ok)
+        var st = Session.ApplyGradientEx(nativeStops, GradientReversed, InkGradientOp.Map, default, default, GradientOpacity, out bool applied);
+        if (st == InkStatus.Ok && applied)
         {
             SyncFromEngine();
             NotifyCanvasRedraw();
@@ -1049,8 +1127,32 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     [RelayCommand] public void ClearSelection() { Session.ClearSelection(); SyncFromEngine(); NotifyCanvasRedraw(); }
     [RelayCommand] public void InvertSelection() { Session.InvertSelection(); SyncFromEngine(); NotifyCanvasRedraw(); }
     [RelayCommand] public void ClearPixels() { Session.ClearPixels(); SyncFromEngine(); NotifyCanvasRedraw(); }
-    [RelayCommand] public void FillForeground() { Session.FillPixels(ForegroundColor); SyncFromEngine(); NotifyCanvasRedraw(); }
-    [RelayCommand] public void FillBackground() { Session.FillPixels(BackgroundColor); SyncFromEngine(); NotifyCanvasRedraw(); }
+
+    [RelayCommand]
+    public void FillForeground()
+    {
+        if (IsTransparentForeground)
+        {
+            ClearPixels();
+            return;
+        }
+        Session.FillPixels(ForegroundColor);
+        SyncFromEngine();
+        NotifyCanvasRedraw();
+    }
+
+    [RelayCommand]
+    public void FillBackground()
+    {
+        if (IsTransparentBackground)
+        {
+            ClearPixels();
+            return;
+        }
+        Session.FillPixels(BackgroundColor);
+        SyncFromEngine();
+        NotifyCanvasRedraw();
+    }
 
     [RelayCommand] public void TransformFlipHorizontal() { EnsureTransformActive(); Session.RelativeTransform(scaleX: -1f); SyncFromEngine(); NotifyCanvasRedraw(); }
     [RelayCommand] public void TransformFlipVertical() { EnsureTransformActive(); Session.RelativeTransform(scaleY: -1f); SyncFromEngine(); NotifyCanvasRedraw(); }
@@ -1172,7 +1274,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         if (GalleryOperationPending) return;
         if (!IsGalleryVisible)
         {
-            if (!SaveDocumentSilent()) return;
+            if (!await SaveDocumentSilentAsync()) return;
             RefreshGallery();
             IsGalleryVisible = true;
         }
@@ -1184,58 +1286,164 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public void SaveDocument()
+    public void SaveDocument() => _ = SaveDocumentAsync();
+
+    public async Task<bool> SaveDocumentAsync()
     {
         bool untitled = ActiveProjectId == null && string.IsNullOrEmpty(ActiveFilePath);
-        if (SaveCurrentDocument())
+        bool saved = await SaveCurrentDocumentAsync();
+        if (saved)
             RaiseNotification(untitled ? "画稿已保存到作品库" : "画稿已保存");
-        else if (untitled)
+        else if (untitled && !Session.IsRecovering)
             RequestSaveAsDialog();
+        return saved;
     }
+
+    public async Task WaitForPendingSaveAsync()
+    {
+        await _saveLock.WaitAsync();
+        _saveLock.Release();
+    }
+
+    public bool HasUnsavedChangesForClose() =>
+        Session.IsNativeLoaded
+            ? Session.IsDocumentDirtyOrTransforming()
+            : (IsDocumentDirty || HasFloatingTransform);
+
+    public void DiscardUnsavedChangesForClose() => Session.MarkChangesDiscarded();
+
+    public Task<bool> SaveDocumentSilentAsync() => SaveCurrentDocumentAsync(onlyIfDirty: true);
 
     public bool SaveDocumentSilent()
     {
         // Keep navigation/close from rebinding the pending recovery to another document.
         if (Session.IsRecovering) return false;
-        // Read the engine state here; a queued UI update may still describe the previous stroke.
-        bool dirty = Session.TryGetDocumentInfo(out var info)
-            ? info.IsDirty != 0 || info.HasFloatingTransform != 0
-            : IsDocumentDirty || HasFloatingTransform;
+        if (IsSavingDocument) return false;
+        bool dirty = HasUnsavedChangesForClose();
         return !dirty || SaveCurrentDocument();
+    }
+
+    public async Task<bool> SaveDocumentAsAsync(Guid? projectId, string? originalPath, bool verified, string destination)
+    {
+        await _saveLock.WaitAsync();
+        Interlocked.Increment(ref _saveInProgress);
+        try
+        {
+            if (IsManagedLibraryPath(destination)) return false;
+            if (IsGalleryVisible || ActiveProjectId != projectId || ActiveFilePath != originalPath) return false;
+            if (projectId is Guid id)
+            {
+                bool permitted = Session.WithGalleryIndex(
+                    () => FindProject(id) is { } project && (verified || !project.IsLocked),
+                    false);
+                if (!permitted) return false;
+            }
+            // Runs off _sync and off engine.inner.lock() via two-phase CoW snapshot save.
+            return await Task.Run(() => Session.SaveDocument(destination) == InkStatus.Ok);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _saveInProgress);
+            _saveLock.Release();
+        }
+    }
+
+    private async Task<bool> SaveCurrentDocumentAsync(bool onlyIfDirty = false)
+    {
+        await _saveLock.WaitAsync();
+        Interlocked.Increment(ref _saveInProgress);
+        try
+        {
+            if (Session.IsRecovering) return false;
+            if (onlyIfDirty && !HasUnsavedChangesForClose()) return true;
+            Guid? projectId = ActiveProjectId;
+            string? filePath = ActiveFilePath;
+            string title = string.IsNullOrWhiteSpace(DocumentTitle) ? "未命名作品" : DocumentTitle.Trim();
+
+            var (saved, createdId) = await Task.Run(() =>
+            {
+                if (projectId is { } pid)
+                {
+                    return (Session.SaveLibraryProject(pid) == InkStatus.Ok, Guid.Empty);
+                }
+                if (!string.IsNullOrEmpty(filePath))
+                {
+                    return (Session.SaveDocument(filePath) == InkStatus.Ok, Guid.Empty);
+                }
+                Guid newId = Session.SaveNewLibraryProject(title);
+                return (newId != Guid.Empty, newId);
+            });
+
+            if (saved && createdId != Guid.Empty && ActiveProjectId == null && string.IsNullOrEmpty(ActiveFilePath))
+            {
+                ActiveProjectId = createdId;
+            }
+            if (!saved)
+            {
+                string? detail = Session.LastError;
+                RaiseNotification(string.IsNullOrWhiteSpace(detail)
+                    ? "画稿未能保存。请重试或选择「另存为」。"
+                    : $"画稿未能保存：{detail}");
+                return false;
+            }
+            SyncFromEngine();
+            if (ActiveProjectId != null) RefreshGallery();
+            return true;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _saveInProgress);
+            _saveLock.Release();
+        }
     }
 
     private bool SaveCurrentDocument()
     {
-        bool saved;
-        if (ActiveProjectId is { } projectId)
+        _saveLock.Wait();
+        Interlocked.Increment(ref _saveInProgress);
+        try
         {
-            saved = Session.SaveLibraryProject(projectId) == InkStatus.Ok;
+            bool saved;
+            if (ActiveProjectId is { } projectId)
+            {
+                saved = Session.SaveLibraryProject(projectId) == InkStatus.Ok;
+            }
+            else if (!string.IsNullOrEmpty(ActiveFilePath))
+            {
+                saved = Session.SaveDocument(ActiveFilePath) == InkStatus.Ok;
+            }
+            else
+            {
+                string title = string.IsNullOrWhiteSpace(DocumentTitle) ? "未命名作品" : DocumentTitle.Trim();
+                Guid id = Session.SaveNewLibraryProject(title);
+                saved = id != Guid.Empty;
+                if (saved) ActiveProjectId = id;
+            }
+            if (!saved)
+            {
+                string? detail = Session.LastError;
+                RaiseNotification(string.IsNullOrWhiteSpace(detail)
+                    ? "画稿未能保存。请重试或选择「另存为」。"
+                    : $"画稿未能保存：{detail}");
+                return false;
+            }
+            SyncFromEngine();
+            if (ActiveProjectId != null) RefreshGallery();
+            return true;
         }
-        else if (!string.IsNullOrEmpty(ActiveFilePath))
+        finally
         {
-            saved = Session.SaveDocument(ActiveFilePath) == InkStatus.Ok;
+            Interlocked.Decrement(ref _saveInProgress);
+            _saveLock.Release();
         }
-        else
-        {
-            string title = string.IsNullOrWhiteSpace(DocumentTitle) ? "未命名作品" : DocumentTitle.Trim();
-            Guid id = Session.SaveNewLibraryProject(title);
-            saved = id != Guid.Empty;
-            if (saved) ActiveProjectId = id;
-        }
-        if (!saved)
-        {
-            RaiseNotification("画稿未能保存。请重试或选择「另存为」。");
-            return false;
-        }
-        SyncFromEngine();
-        if (ActiveProjectId != null) RefreshGallery();
-        return true;
     }
 
-    public void CreateNewDocument(CanvasSpec spec)
+    public void CreateNewDocument(CanvasSpec spec) => _ = CreateNewDocumentAsync(spec);
+
+    public async Task CreateNewDocumentAsync(CanvasSpec spec)
     {
         if (GalleryOperationPending) return;
-        if (!SaveDocumentSilent()) return;
+        if (!await SaveDocumentSilentAsync()) return;
         Guid pid = Session.CreateLibraryProject(spec);
         if (pid != Guid.Empty)
         {
@@ -1288,7 +1496,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             else RaiseNotification("请从图库中打开这幅作品。");
             return;
         }
-        if (!SaveDocumentSilent()) return;
+        if (!await SaveDocumentSilentAsync()) return;
         Guid pid = Session.ImportLibraryProject(filePath);
         if (pid != Guid.Empty)
         {
@@ -1314,6 +1522,14 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             SyncFromEngine();
             ResetOrientationRequested?.Invoke();
             FitToWindowRequested?.Invoke();
+        }
+        else
+        {
+            string? detail = Session.LastError ?? InkStoneNative.GetLastError();
+            string fileName = System.IO.Path.GetFileName(filePath);
+            RaiseNotification(string.IsNullOrWhiteSpace(detail)
+                ? $"无法导入“{fileName}”（{st}）。"
+                : $"无法导入“{fileName}”：{detail}");
         }
     }
 
@@ -1520,40 +1736,8 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         SelectGradientPreset("colors");
     }
 
-    public static InkBrushProfile DefaultProfileFor(InkBrushFamily family) => family switch
-    {
-        InkBrushFamily.Hard => new InkBrushProfile
-        {
-            TipShape = InkBrushTipShape.Round, Hardness = 1f, Roundness = 1f, Angle = 0f, Spacing = 0.10f, Flow = 0.94f,
-            SizePressureMin = 0.16f, SizePressureCurve = 0.68f, FlowPressureMin = 1f, FlowPressureCurve = 1f,
-            Smoothing = 0f, GrainIntensity = 0.94f, GrainSize = 1f, PressureSizeEnabled = 1,
-        },
-        InkBrushFamily.Air => new InkBrushProfile
-        {
-            TipShape = InkBrushTipShape.Round, Hardness = 0f, Roundness = 1f, Angle = 0f, Spacing = 0.08f, Flow = 0.50f,
-            SizePressureMin = 0.80f, SizePressureCurve = 1f, FlowPressureMin = 0.02f, FlowPressureCurve = 1.25f,
-            Smoothing = 0f, GrainIntensity = 0.94f, GrainSize = 1f, PressureSizeEnabled = 1, PressureFlowEnabled = 1,
-        },
-        InkBrushFamily.Nineteen => new InkBrushProfile
-        {
-            TipShape = InkBrushTipShape.ObtuseTriangle, Hardness = 0.92f, Roundness = 0.48f, Angle = -18f, Spacing = 0.10f, Flow = 0.94f,
-            SizePressureMin = 0.38f, SizePressureCurve = 0.73f, FlowPressureMin = 0.10f, FlowPressureCurve = 0.95f,
-            Smoothing = 0f, GrainIntensity = 0.94f, GrainSize = 1f, PressureSizeEnabled = 1, PressureFlowEnabled = 1,
-        },
-        InkBrushFamily.Bristle => new InkBrushProfile
-        {
-            TipShape = InkBrushTipShape.Bristle, Hardness = 0.88f, Roundness = 0.60f, Angle = 0f, Spacing = 0.10f, Flow = 0.52f,
-            SizePressureMin = 0.48f, SizePressureCurve = 1f, FlowPressureMin = 0.33f, FlowPressureCurve = 1f,
-            Smoothing = 0f, GrainIntensity = 0.94f, GrainSize = 1f, FollowDirection = 1, PressureSizeEnabled = 1, PressureFlowEnabled = 1, TiltEnabled = 1,
-        },
-        InkBrushFamily.Pencil => new InkBrushProfile
-        {
-            TipShape = InkBrushTipShape.Grain, Hardness = 0.78f, Roundness = 0.85f, Angle = 0f, Spacing = 0.105f, Flow = 0.45f,
-            SizePressureMin = 0.32f, SizePressureCurve = 0.74f, FlowPressureMin = 0.24f, FlowPressureCurve = 1f,
-            Smoothing = 0f, GrainIntensity = 0.94f, GrainSize = 1f, FollowDirection = 1, PressureSizeEnabled = 1, PressureFlowEnabled = 1, TiltEnabled = 1,
-        },
-        _ => DefaultProfileFor(InkBrushFamily.Hard),
-    };
+    public static InkBrushProfile DefaultProfileFor(InkBrushFamily family) =>
+        BrushDefaults.DefaultProfileFor(family);
 
     private void InitializeFactoryBrushPresets()
     {
@@ -1629,15 +1813,48 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     private void LoadWorkspaceState()
     {
         string? json = Session.LoadWorkspaceJson();
-        if (string.IsNullOrWhiteSpace(json)) return;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            _colorState.LoadNormalized(
+                RgbColor.FromHex(0x364D56),
+                RgbColor.FromHex(0xFFFFFF),
+                InkTransparentSlot.None,
+                swappedFromTransparentBG: false);
+            SyncColorPropertiesFromState();
+            return;
+        }
         try
         {
             var state = JsonSerializer.Deserialize<WorkspaceStateModel>(json);
             if (state == null) return;
+
+            var normalized = WorkspaceMigration.NormalizeAndMigrate(
+                state,
+                id => _presetById.TryGetValue(id, out var preset) ? preset.ToRecipe() : null);
+
             LiquifyMode = Enum.IsDefined(state.LiquifyMode) ? state.LiquifyMode : InkLiquifyMode.Push;
             LiquifyDiameter = Math.Clamp(state.LiquifyDiameter, MinLiquifyDiameter, MaxLiquifyDiameter);
-            if (RgbColor.TryParseHex(state.ForegroundHex, out var fg)) ForegroundColor = fg;
-            if (RgbColor.TryParseHex(state.BackgroundHex, out var bg)) BackgroundColor = bg;
+
+            var fg = RgbColor.ParseHexOrDefault(state.ForegroundHex, RgbColor.FromHex(0x364D56));
+            var bg = RgbColor.ParseHexOrDefault(state.BackgroundHex, RgbColor.FromHex(0xFFFFFF));
+            var recent = new List<RgbColor>();
+            foreach (string hex in state.RecentHex.Take(TransparentColorState.MaxRecentColors))
+            {
+                if (RgbColor.TryParseHex(hex, out var c)) recent.Add(c);
+            }
+            _colorState.LoadNormalized(
+                fg,
+                bg,
+                normalized.TransparentSlot,
+                normalized.SwappedFromTransparentBG,
+                editingMask: false,
+                recentColors: recent);
+            SyncColorPropertiesFromState();
+            SyncObservableRecentColors();
+
+            EyedropperSampleSource = normalized.EyedropperSampleSource;
+            OnPropertyChanged(nameof(EyedropperSampleSource));
+
             IsInspectorVisible = state.SidebarVisible;
             InspectorWidth = Math.Clamp(state.SidebarWidth, 252, 420);
             LowerInspectorTabIndex = state.ShowsLibrary ? 1 : 0;
@@ -1646,11 +1863,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
             PickerMode = Enum.IsDefined((ColorPickerMode)state.ColorMode)
                 ? (ColorPickerMode)state.ColorMode
                 : ColorPickerMode.Wheel;
-            RecentColors.Clear();
-            foreach (string hex in state.RecentHex.Take(10))
-            {
-                if (RgbColor.TryParseHex(hex, out var c)) RecentColors.Add(c);
-            }
+
             var custom = ColorPalettes.FirstOrDefault(p => p.IsCustom);
             if (custom != null)
             {
@@ -1660,14 +1873,15 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
                     if (RgbColor.TryParseHex(hex, out var c)) custom.Swatches.Add(new ColorSwatchModel(c.Hex, c));
                 }
             }
-            if (_presetById.ContainsKey(state.CurrentBrush))
-            {
-                SelectBrushPreset(state.CurrentBrush);
-                var profile = BrushProfile;
-                if (state.BrushSmoothing is { } strength) profile.Smoothing = Math.Clamp(strength, 0f, 1f);
-                if (state.BrushPredictionMs is { } lead) profile.PredictionMs = Math.Min(lead, (byte)24);
-                BrushProfile = profile;
-            }
+
+            SelectedBrushPresetId = normalized.SelectedBrushPresetId;
+            SelectedEraserPresetId = normalized.SelectedEraserPresetId;
+            _brushEdits.Clear();
+            foreach (var (k, v) in normalized.BrushEdits) _brushEdits[k] = v;
+            _eraserEdits.Clear();
+            foreach (var (k, v) in normalized.EraserEdits) _eraserEdits[k] = v;
+
+            RefreshDynamicGradientStopsIfPreset();
         }
         catch { }
     }
@@ -1857,16 +2071,33 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     {
         try
         {
+            StashActiveBrush();
             var custom = ColorPalettes.FirstOrDefault(p => p.IsCustom);
+            var persistedColors = _colorState.PersistedPaintingColors;
+            var activeBrushRecipe = CurrentBrushRecipe;
+
+            var editsDict = _brushEdits.Count > 0
+                ? _brushEdits.ToDictionary(kv => kv.Key, kv => SavedBrushRecipe.FromModel(kv.Value), StringComparer.Ordinal)
+                : null;
+            var eraserEditsDict = _eraserEdits.Count > 0
+                ? _eraserEdits.ToDictionary(kv => kv.Key, kv => SavedBrushRecipe.FromModel(kv.Value), StringComparer.Ordinal)
+                : null;
+
             var state = new WorkspaceStateModel
             {
-                CurrentBrush = SelectedPresetId,
+                CurrentBrush = SelectedBrushPresetId,
+                Edits = editsDict,
+                CurrentEraserBrush = SelectedEraserPresetId,
+                EraserEdits = eraserEditsDict,
+                TransparentSlot = persistedColors.TransparentSlot.ToWireString(),
+                SwappedFromTransparentBG = persistedColors.SwappedFromTransparentBG,
+                EyedropperSampleSource = EyedropperSampleSource.ToWireString(),
                 LiquifyMode = LiquifyMode,
                 LiquifyDiameter = LiquifyDiameter,
-                BrushSmoothing = BrushProfile.Smoothing,
-                BrushPredictionMs = BrushProfile.PredictionMs,
-                ForegroundHex = (_savedPaintingColors?.Foreground ?? ForegroundColor).Hex,
-                BackgroundHex = (_savedPaintingColors?.Background ?? BackgroundColor).Hex,
+                BrushSmoothing = activeBrushRecipe.Profile.Smoothing,
+                BrushPredictionMs = activeBrushRecipe.Profile.PredictionMs,
+                ForegroundHex = persistedColors.Foreground.Hex,
+                BackgroundHex = persistedColors.Background.Hex,
                 RecentHex = RecentColors.Select(c => c.Hex).ToList(),
                 CustomPaletteHex = custom?.Swatches.Select(s => s.Color.Hex).ToList() ?? [],
                 SidebarVisible = IsInspectorVisible,

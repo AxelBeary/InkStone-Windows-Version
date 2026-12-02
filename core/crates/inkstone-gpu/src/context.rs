@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use crate::descriptors::ShaderVisibleRingHeap;
-use crate::memory::{align_up, create_buffer_resource, ReadbackStaging, UploadRingBuffer};
+use crate::memory::{align_up, create_buffer_resource, PixelReadbackStaging, ReadbackStaging, UploadRingBuffer};
 use crate::pipelines::Pipelines;
 use crate::texture::{GpuTexture, ResourceLifecycle, TextureFormat, TILE_SIDE};
 use crate::{
@@ -956,6 +956,7 @@ pub(crate) struct GpuInner {
     next_fence_value: AtomicU64,
     pub(crate) upload_ring: UploadRingBuffer,
     pub(crate) readback: ReadbackStaging,
+    pub(crate) pixel_readback: PixelReadbackStaging,
     pub(crate) srv_uav_ring: ShaderVisibleRingHeap,
     pub(crate) pipelines: Pipelines,
     pingpong_scratch: HashMap<(u32, u32, TextureFormat), Arc<GpuTexture>>,
@@ -1414,6 +1415,46 @@ impl GpuInner {
         }
         Ok(())
     }
+
+    fn encode_pixel_readback_copy(
+        &mut self,
+        src: &Arc<GpuTexture>,
+        x: u32,
+        y: u32,
+        slot: usize,
+    ) {
+        self.recording_refs.push(src.clone());
+        src.transition(&self.command_list, D3D12_RESOURCE_STATE_COPY_SOURCE, false);
+        let footprint = self
+            .pixel_readback
+            .placed_footprint(slot, src.format.dxgi_format());
+        let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(self.pixel_readback.resource.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
+        };
+        let src_loc = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(src.resource().clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+        };
+        let src_box = D3D12_BOX {
+            left: x,
+            top: y,
+            front: 0,
+            right: x + 1,
+            bottom: y + 1,
+            back: 1,
+        };
+        unsafe {
+            self.command_list
+                .CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, Some(&src_box));
+            let mut d = std::mem::ManuallyDrop::into_inner(dst_loc.pResource);
+            let _ = d.take();
+            let mut s = std::mem::ManuallyDrop::into_inner(src_loc.pResource);
+            let _ = s.take();
+        }
+    }
 }
 
 impl Drop for GpuInner {
@@ -1433,6 +1474,7 @@ pub struct GpuContext {
     typed_uav_rgba8: bool,
     typed_uav_rgba16f: bool,
     typed_uav_r16f: bool,
+    typed_uav_r32f: bool,
     typed_uav_rgba32f: bool,
     empty: Arc<GpuTexture>,
     empty_smudge: Arc<GpuTexture>,
@@ -1512,9 +1554,11 @@ impl GpuContext {
         let typed_uav_rgba8 = typed_base && check_uav_load_format(&device, DXGI_FORMAT_R8G8B8A8_UNORM);
         let typed_uav_rgba16f = typed_base && check_uav_load_format(&device, DXGI_FORMAT_R16G16B16A16_FLOAT);
         let typed_uav_r16f = typed_base && check_uav_load_format(&device, DXGI_FORMAT_R16_FLOAT);
+        let typed_uav_r32f = !options.force_pingpong && check_uav_load_format(&device, DXGI_FORMAT_R32_FLOAT);
         let typed_uav_rgba32f = typed_base && check_uav_load_format(&device, DXGI_FORMAT_R32G32B32A32_FLOAT);
+        let coverage_format_name = if typed_uav_r16f { "R16_FLOAT" } else { "R32_FLOAT" };
         let using_pingpong_fallback =
-            !(typed_uav_rgba8 && typed_uav_rgba16f && typed_uav_r16f && typed_uav_rgba32f);
+            !(typed_uav_rgba8 && typed_uav_rgba16f && (typed_uav_r16f || typed_uav_r32f) && typed_uav_rgba32f);
 
         let queue_desc = D3D12_COMMAND_QUEUE_DESC {
             Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
@@ -1560,6 +1604,7 @@ impl GpuContext {
         let fence_event = unsafe { OwnedHandle::from_raw_handle(fence_event.0) };
         let lifecycle = Arc::new(Mutex::new(ResourceLifecycle::new(&device)?));
         let upload_ring = UploadRingBuffer::new(&device, UPLOAD_RING_BYTES)?;
+        let pixel_readback = PixelReadbackStaging::new(&device)?;
         let srv_uav_ring = ShaderVisibleRingHeap::new(&device, SHADER_VISIBLE_RING_SLOTS)?;
         let pipelines = Pipelines::new(&device)?;
 
@@ -1591,6 +1636,7 @@ impl GpuContext {
             rgba16f_typed_uav_load: typed_uav_rgba16f,
             r16f_typed_uav_load: typed_uav_r16f,
             rgba32f_typed_uav_load: typed_uav_rgba32f,
+            coverage_format: coverage_format_name.to_string(),
             using_pingpong_fallback,
             recommended_budget_bytes,
         };
@@ -1606,6 +1652,7 @@ impl GpuContext {
             next_fence_value: AtomicU64::new(1),
             upload_ring,
             readback: ReadbackStaging::new(),
+            pixel_readback,
             srv_uav_ring,
             pipelines,
             pingpong_scratch: HashMap::new(),
@@ -1622,6 +1669,7 @@ impl GpuContext {
             typed_uav_rgba8,
             typed_uav_rgba16f,
             typed_uav_r16f,
+            typed_uav_r32f,
             typed_uav_rgba32f,
             empty: empty.clone(),
             empty_smudge: empty_smudge.clone(),
@@ -1647,6 +1695,17 @@ impl GpuContext {
 
     pub fn info(&self) -> &GpuInfo {
         &self.info
+    }
+
+    /// Optimal single-channel floating-point coverage format for the current adapter:
+    /// `R16Float` when `R16_FLOAT` Typed UAV Load is supported, otherwise `R32Float`
+    /// (base FL12_0 Typed UAV Load format, avoiding ping-pong copies).
+    pub fn coverage_format(&self) -> TextureFormat {
+        if self.typed_uav_r16f {
+            TextureFormat::R16Float
+        } else {
+            TextureFormat::R32Float
+        }
     }
 
     pub fn empty_tile(&self) -> &Arc<GpuTexture> {
@@ -1777,10 +1836,196 @@ impl GpuContext {
         Ok(out)
     }
 
+    /// Reads back multiple `256×256` RGBA8 tiles in chunked command lists (`32` tiles per
+    /// submission and targeted fence) using a single contiguous readback staging buffer.
+    ///
+    /// Releases `self.inner` between chunks so interactive painting/presentation on another
+    /// thread can interleave smoothly during background saves, checkpoints, and undo archiving.
+    pub fn read_tiles_rgba8(&self, tiles: &[&Arc<GpuTexture>]) -> Result<Vec<Vec<u8>>, GpuError> {
+        const CHUNK_TILES: usize = 32;
+        const ROW_PITCH: u32 = TILE_SIDE * 4;
+        const TILE_STRIDE: usize = crate::TILE_BYTES;
+
+        if tiles.is_empty() {
+            return Ok(Vec::new());
+        }
+        for tile in tiles {
+            if tile.width != TILE_SIDE
+                || tile.height != TILE_SIDE
+                || tile.format != TextureFormat::Rgba8Unorm
+            {
+                return Err(GpuError::InvalidArg(format!(
+                    "read_tiles_rgba8 requires 256x256 Rgba8Unorm tiles, got {}x{} {:?}",
+                    tile.width, tile.height, tile.format
+                )));
+            }
+        }
+
+        let mut results: Vec<Vec<u8>> = Vec::new();
+        results
+            .try_reserve_exact(tiles.len())
+            .map_err(|_| GpuError::OutOfMemory("Tile readback result list allocation failed".into()))?;
+
+        for chunk in tiles.chunks(CHUNK_TILES) {
+            let chunk_bytes = chunk.len() * TILE_STRIDE;
+            let completed = {
+                let mut inner = self.inner.lock();
+                let device = inner.device.clone();
+                let staging = inner.readback.ensure(&device, chunk_bytes)?;
+                inner.acquire_and_begin_list(&self.lifecycle)?;
+
+                for (i, tile) in chunk.iter().enumerate() {
+                    inner.recording_refs.push((*tile).clone());
+                    tile.transition(&inner.command_list, D3D12_RESOURCE_STATE_COPY_SOURCE, false);
+
+                    let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: (i * TILE_STRIDE) as u64,
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                            Format: TextureFormat::Rgba8Unorm.dxgi_format(),
+                            Width: TILE_SIDE,
+                            Height: TILE_SIDE,
+                            Depth: 1,
+                            RowPitch: ROW_PITCH,
+                        },
+                    };
+                    let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(staging.clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                            PlacedFootprint: footprint,
+                        },
+                    };
+                    let src_loc = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(tile.resource().clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    };
+                    unsafe {
+                        inner
+                            .command_list
+                            .CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
+                        let mut d = std::mem::ManuallyDrop::into_inner(dst_loc.pResource);
+                        let _ = d.take();
+                        let mut s = std::mem::ManuallyDrop::into_inner(src_loc.pResource);
+                        let _ = s.take();
+                    }
+                }
+
+                let fence = inner.submit_open_list(&self.lifecycle)?;
+                inner.wait_for_fence(fence)?;
+                let completed = inner.completed_fence()?;
+
+                let read_range = D3D12_RANGE {
+                    Begin: 0,
+                    End: chunk_bytes,
+                };
+                let mut mapped = std::ptr::null_mut();
+                unsafe { staging.Map(0, Some(&read_range), Some(&mut mapped)) }
+                    .map_err(|e| GpuError::from_hresult("Map batched readback buffer", e))?;
+
+                let mut map_err: Option<GpuError> = None;
+                for i in 0..chunk.len() {
+                    let mut buf = Vec::new();
+                    if buf.try_reserve_exact(TILE_STRIDE).is_err() {
+                        map_err = Some(GpuError::OutOfMemory(
+                            "Tile readback pixel buffer allocation failed".into(),
+                        ));
+                        break;
+                    }
+                    unsafe {
+                        let src_ptr = mapped.cast::<u8>().add(i * TILE_STRIDE);
+                        std::ptr::copy_nonoverlapping(src_ptr, buf.as_mut_ptr(), TILE_STRIDE);
+                        buf.set_len(TILE_STRIDE);
+                    }
+                    results.push(buf);
+                }
+
+                let empty_written = D3D12_RANGE { Begin: 0, End: 0 };
+                unsafe { staging.Unmap(0, Some(&empty_written)) };
+                if let Some(err) = map_err {
+                    return Err(err);
+                }
+                completed
+            };
+            ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
+        }
+
+        Ok(results)
+    }
+
     pub fn read_pixel_rgba8(&self, src: &Arc<GpuTexture>, x: u32, y: u32) -> Result<[u8; 4], GpuError> {
-        let mut px = [0u8; 4];
-        self.read_texture_region(src, x, y, 1, 1, &mut px, 4)?;
+        self.submit_and_readback_pixel_rgba8(None, src, x, y)
+    }
+
+    /// Encodes an optional compute/compose batch followed by a single `1x1` `CopyTextureRegion`
+    /// into the persistent readback staging buffer, submits once, and waits ONLY on that
+    /// submission's targeted fence (zero `WaitForGpuIdle`, zero full-tile readback).
+    pub fn submit_and_readback_pixel_rgba8(
+        &self,
+        batch: Option<GpuBatch>,
+        src: &Arc<GpuTexture>,
+        x: u32,
+        y: u32,
+    ) -> Result<[u8; 4], GpuError> {
+        if x >= src.width || y >= src.height {
+            return Err(GpuError::InvalidArg("Pixel readback coordinate out of bounds".into()));
+        }
+        if src.format.bytes_per_pixel() != 4 {
+            return Err(GpuError::InvalidArg("Pixel readback requires 4-bpp RGBA8/BGRA8 texture".into()));
+        }
+        let mut inner = self.inner.lock();
+        inner.acquire_and_begin_list(&self.lifecycle)?;
+        if let Some(ref b) = batch {
+            if !b.commands.is_empty() {
+                self.encode_batch_commands(&mut inner, b)?;
+            }
+        }
+        inner.encode_pixel_readback_copy(src, x, y, 0);
+        let fence = inner.submit_open_list(&self.lifecycle)?;
+        inner.wait_for_fence(fence)?;
+        let completed = inner.completed_fence()?;
+        let px = inner.pixel_readback.read_rgba8(0);
+        drop(inner);
+        ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
         Ok(px)
+    }
+
+    /// Encodes an optional compute/compose batch followed by two `1x1` `CopyTextureRegion` copies
+    /// (e.g. layer mask + paint pixel) into the two persistent readback staging slots in ONE
+    /// command list and waits on ONE targeted fence.
+    pub fn submit_and_readback_two_pixels_rgba8(
+        &self,
+        batch: Option<GpuBatch>,
+        first: (&Arc<GpuTexture>, u32, u32),
+        second: (&Arc<GpuTexture>, u32, u32),
+    ) -> Result<([u8; 4], [u8; 4]), GpuError> {
+        if first.1 >= first.0.width
+            || first.2 >= first.0.height
+            || second.1 >= second.0.width
+            || second.2 >= second.0.height
+        {
+            return Err(GpuError::InvalidArg("Pixel readback coordinate out of bounds".into()));
+        }
+        if first.0.format.bytes_per_pixel() != 4 || second.0.format.bytes_per_pixel() != 4 {
+            return Err(GpuError::InvalidArg("Pixel readback requires 4-bpp RGBA8/BGRA8 textures".into()));
+        }
+        let mut inner = self.inner.lock();
+        inner.acquire_and_begin_list(&self.lifecycle)?;
+        if let Some(ref b) = batch {
+            if !b.commands.is_empty() {
+                self.encode_batch_commands(&mut inner, b)?;
+            }
+        }
+        inner.encode_pixel_readback_copy(first.0, first.1, first.2, 0);
+        inner.encode_pixel_readback_copy(second.0, second.1, second.2, 1);
+        let fence = inner.submit_open_list(&self.lifecycle)?;
+        inner.wait_for_fence(fence)?;
+        let completed = inner.completed_fence()?;
+        let px_a = inner.pixel_readback.read_rgba8(0);
+        let px_b = inner.pixel_readback.read_rgba8(1);
+        drop(inner);
+        ResourceLifecycle::reclaim_completed_unlocked(&self.lifecycle, completed);
+        Ok((px_a, px_b))
     }
 
     pub fn read_texture_region(
@@ -2374,6 +2619,7 @@ impl GpuContext {
             TextureFormat::Rgba8Unorm => self.typed_uav_rgba8,
             TextureFormat::Rgba16Float => self.typed_uav_rgba16f,
             TextureFormat::R16Float => self.typed_uav_r16f,
+            TextureFormat::R32Float => self.typed_uav_r32f,
             TextureFormat::Rgba32Float => self.typed_uav_rgba32f,
             _ => false,
         }
@@ -2415,10 +2661,12 @@ impl GpuContext {
                     dst.transition(&inner.command_list, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
                     let cb = inner.alloc_cbv(color, &self.lifecycle)?;
                     inner.bind_srv_uav(&[], &[dst.uav_cpu()], &self.lifecycle)?;
-                    let pso = if dst.format == TextureFormat::Rg32Float {
-                        inner.pipelines.fill_rg32f.clone()
-                    } else {
-                        inner.pipelines.fill_tex.clone()
+                    let pso = match dst.format {
+                        TextureFormat::Rg32Float => inner.pipelines.fill_rg32f.clone(),
+                        TextureFormat::R8Unorm | TextureFormat::R16Float | TextureFormat::R32Float => {
+                            inner.pipelines.fill_r.clone()
+                        }
+                        _ => inner.pipelines.fill_tex.clone(),
                     };
                     unsafe {
                         inner.command_list.SetPipelineState(&pso);

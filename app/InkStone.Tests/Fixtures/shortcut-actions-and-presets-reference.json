@@ -1,0 +1,3524 @@
+{
+  "schemaVersion": 1,
+  "sourceVersion": "1.2.0",
+  "sourceReference": "Sources/Shortcuts.swift (macOS v1.2.0)",
+  "platformWarning": "⚠️ 本文件完整导出 macOS v1.2.0 的 88 项动作 ID、分类、搜索别名与 4 套 macOS 预设作为跨平台核心语义基线。Windows 端严禁直接照搬 macOS CGKeyCode、⌘/⌥/⌃ 修饰键顺序或 macOS 专属手势默认值；请结合 windowsAdaptationNote 与 specs/02-shortcut-manager-and-brush-resize.md 第二部分独立完成 Windows 原生键位与手势设计。",
+  "counts": {
+    "totalActions": 88,
+    "categories": 8,
+    "defaultBoundActions": 63,
+    "defaultUnboundActions": 25,
+    "presets": 4
+  },
+  "categories": [
+    {
+      "id": "tools",
+      "title": "工具",
+      "subtitle": "画笔、橡皮、选区、填充与吸管等单键工具切换",
+      "actionCount": 17
+    },
+    {
+      "id": "brushAndColor",
+      "title": "笔刷与颜色",
+      "subtitle": "笔尖大小、硬度、透明色橡皮模式与前后景色操作",
+      "actionCount": 14
+    },
+    {
+      "id": "canvasGestures",
+      "title": "画布手势",
+      "subtitle": "按住修饰键或按键并在画布拖动触发。点击胶囊后按下修饰键松开即可录入纯修饰键手势",
+      "actionCount": 5
+    },
+    {
+      "id": "view",
+      "title": "视图与画布",
+      "subtitle": "缩放、旋转、镜像翻转与全屏画布视图控制",
+      "actionCount": 10
+    },
+    {
+      "id": "layers",
+      "title": "图层与蒙版",
+      "subtitle": "图层新建、编组、排序、混合、合并与蒙版操作",
+      "actionCount": 17
+    },
+    {
+      "id": "selection",
+      "title": "选区与变换",
+      "subtitle": "选区管理、像素填充清除与自由变换快捷动作",
+      "actionCount": 9
+    },
+    {
+      "id": "fileAndEdit",
+      "title": "文件与编辑",
+      "subtitle": "撤销重做、搜索、新建、打开、保存与导出",
+      "actionCount": 11
+    },
+    {
+      "id": "workspace",
+      "title": "窗口与面板",
+      "subtitle": "检查器、笔刷库、笔刷参数与参考图面板显示",
+      "actionCount": 5
+    }
+  ],
+  "presets": [
+    {
+      "id": "inkstoneDefault",
+      "title": "砚绘默认",
+      "macosSummary": "原生砚绘布局，⌃⌥+拖动调笔尖，C 切换透明色",
+      "windowsAdaptationGuidance": "将 ⌘ 映射为 Ctrl、⌥ 映射为 Alt、⌃⌘F 改为 F11；拖动调笔尖与备用旋转手势须独立采用 Windows 原生习惯（推荐评估 Alt+右键拖动 或 Ctrl+Alt+拖动，并规避 Alt+Space 系统菜单冲突）。"
+    },
+    {
+      "id": "leftHanded",
+      "title": "左手绘图（右手键盘）",
+      "macosSummary": "高频工具与 ⌘⌫ 撤销集中在键盘右侧，⌥⌘+拖动适配 Mac 右侧修饰键",
+      "windowsAdaptationGuidance": "⚠️ 不可直接镜像 macOS ⌥⌘！Windows 笔记本与全尺寸键盘右侧修饰键布局差异极大（部分轻薄本无 Right Ctrl 或将其替换为 Copilot/Fn/Menu 键，欧洲 ISO 键盘右侧为 AltGr），须独立调研并实测 Windows 右半键盘集群与右侧撤销/调笔手势。"
+    },
+    {
+      "id": "cspFriendly",
+      "title": "Clip Studio Paint 习惯",
+      "macosSummary": "P 画笔、C 透明色、⌥⌘+拖动调笔尖、⇧+空格+拖动旋转画布",
+      "windowsAdaptationGuidance": "对齐 Clip Studio Paint Windows 原生习惯：P 画笔、C 透明色、Ctrl+Alt+拖动调笔尖（须正确过滤 AltGr）、Shift+Space+拖动旋转画布。"
+    },
+    {
+      "id": "photoshopFriendly",
+      "title": "Photoshop 习惯",
+      "macosSummary": "经典 Photoshop 键位，⌃⌥+拖动调笔尖，⇧⌘X 液化",
+      "windowsAdaptationGuidance": "对齐 Adobe Photoshop Windows 原生习惯：Alt+右键拖动调笔尖（左右大小/上下硬度）、Ctrl+Shift+X 液化、Ctrl+Alt+G 剪切蒙版、Alt+Backspace 前景色填充。"
+    }
+  ],
+  "actions": [
+    {
+      "id": "toolBrush",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "画笔",
+      "subtitle": null,
+      "searchAliases": "brush pen paint huabi",
+      "macosDefault": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [],
+        "display": "B",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "j",
+        "macosKeyCode": 38,
+        "modifiers": [],
+        "display": "J",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "p",
+        "macosKeyCode": 35,
+        "modifiers": [],
+        "display": "P",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [],
+        "display": "B",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 B 跨平台一致（走硬件扫描码 0x30，避免中文 IME 拦截）；禁止注册为全局菜单 Accelerator，以免劫持文本输入。左手方案与 CSP 方案可分别映射为 J / P。"
+    },
+    {
+      "id": "toolSmudge",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "涂抹",
+      "subtitle": null,
+      "searchAliases": "smudge blend blur tumo",
+      "macosDefault": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [],
+        "display": "S",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "u",
+        "macosKeyCode": 32,
+        "modifiers": [],
+        "display": "U",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "j",
+        "macosKeyCode": 38,
+        "modifiers": [],
+        "display": "J",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [],
+        "display": "S",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 S 跨平台一致（扫描码 0x1F）；不得注册为全局菜单 Accelerator。"
+    },
+    {
+      "id": "toolEraser",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "橡皮擦",
+      "subtitle": null,
+      "searchAliases": "eraser xiangpi",
+      "macosDefault": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [],
+        "display": "E",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "k",
+        "macosKeyCode": 40,
+        "modifiers": [],
+        "display": "K",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [],
+        "display": "E",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [],
+        "display": "E",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 E 跨平台一致（扫描码 0x12）；注意同时适配 Windows Ink 笔尾橡皮（POINTER_PEN_FLAG_ERASER）与 Wintab 倒置笔尖。"
+    },
+    {
+      "id": "toolWillow",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "柳叶笔",
+      "subtitle": null,
+      "searchAliases": "willow lasso fill liuye",
+      "macosDefault": {
+        "type": "key",
+        "key": "k",
+        "macosKeyCode": 40,
+        "modifiers": [],
+        "display": "K",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [],
+        "display": "I",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "v",
+        "macosKeyCode": 9,
+        "modifiers": [],
+        "display": "V",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "k",
+        "macosKeyCode": 40,
+        "modifiers": [],
+        "display": "K",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 K 跨平台一致；左手/CSP 预设注意避让右侧常用键位冲突。"
+    },
+    {
+      "id": "toolWillowMode",
+      "category": "tools",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换柳叶铺色与擦除",
+      "subtitle": null,
+      "searchAliases": "willow erase fill mode",
+      "macosDefault": {
+        "type": "key",
+        "key": "k",
+        "macosKeyCode": 40,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧K",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧I",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "v",
+        "macosKeyCode": 9,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧V",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "k",
+        "macosKeyCode": 40,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧K",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "Shift+K 属于仅含 Shift 的画布键，禁止注册为全局菜单 Accelerator（避免输入框无法键入大写 K）。"
+    },
+    {
+      "id": "toolBucket",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "油漆桶",
+      "subtitle": null,
+      "searchAliases": "bucket paint fill youqitong",
+      "macosDefault": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [],
+        "display": "G",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "o",
+        "macosKeyCode": 31,
+        "modifiers": [],
+        "display": "O",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [],
+        "display": "G",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [],
+        "display": "G",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 G 跨平台一致；当 toolGradient 未绑定时，按 G 需回退激活当前 fillTool（油漆桶/渐变记忆）。"
+    },
+    {
+      "id": "toolGradient",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "渐变",
+      "subtitle": null,
+      "searchAliases": "gradient jianbian",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；若用户重绑为 Ctrl+组合键，需确保菜单栏/命令路由表已注册，不得静默丢弃。"
+    },
+    {
+      "id": "toolCycleFill",
+      "category": "tools",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换油漆桶与渐变",
+      "subtitle": null,
+      "searchAliases": "bucket gradient toggle fill",
+      "macosDefault": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧G",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "o",
+        "macosKeyCode": 31,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧O",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧G",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧G",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "Shift+G 为画布快捷键；务必在菜单/命令路由表中注册该动作，防止用户重绑为 Ctrl+G 等组合键后失效（macOS 审计 #33 教训）。"
+    },
+    {
+      "id": "toolPicker",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "吸管",
+      "subtitle": null,
+      "searchAliases": "eyedropper color picker sample xiguan",
+      "macosDefault": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [],
+        "display": "I",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "semicolon",
+        "macosKeyCode": 41,
+        "modifiers": [],
+        "display": ";",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [],
+        "display": "I",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [],
+        "display": "I",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 I 跨平台一致；左手方案中 `;`（扫描码 0x27）需按扫描码识别以兼容中文输入法全角分号 `；`。"
+    },
+    {
+      "id": "eyedropperToggleSampleSource",
+      "category": "tools",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换吸管取样范围",
+      "subtitle": "在「当前图层」与「所有可见图层」取样之间切换",
+      "searchAliases": "eyedropper current layer all layers sample source xiguan quse",
+      "macosDefault": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧I",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "semicolon",
+        "macosKeyCode": 41,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧;",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧I",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧I",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "Shift+I 仅在画布聚焦时生效，禁止全局菜单注册；左手方案 `Shift+;` 需按硬件扫描码 0x27 匹配。"
+    },
+    {
+      "id": "toolLasso",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "套索",
+      "subtitle": null,
+      "searchAliases": "lasso select taosuo",
+      "macosDefault": {
+        "type": "key",
+        "key": "l",
+        "macosKeyCode": 37,
+        "modifiers": [],
+        "display": "L",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "y",
+        "macosKeyCode": 16,
+        "modifiers": [],
+        "display": "Y",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "m",
+        "macosKeyCode": 46,
+        "modifiers": [],
+        "display": "M",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "l",
+        "macosKeyCode": 37,
+        "modifiers": [],
+        "display": "L",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 L 跨平台一致；不得注册为全局菜单 Accelerator。"
+    },
+    {
+      "id": "toolWand",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "魔棒",
+      "subtitle": null,
+      "searchAliases": "magic wand select mobang",
+      "macosDefault": {
+        "type": "key",
+        "key": "w",
+        "macosKeyCode": 13,
+        "modifiers": [],
+        "display": "W",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [],
+        "display": "N",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "w",
+        "macosKeyCode": 13,
+        "modifiers": [],
+        "display": "W",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "w",
+        "macosKeyCode": 13,
+        "modifiers": [],
+        "display": "W",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 W 跨平台一致；不得注册为全局菜单 Accelerator。"
+    },
+    {
+      "id": "toolMove",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "移动",
+      "subtitle": null,
+      "searchAliases": "move yidong",
+      "macosDefault": {
+        "type": "key",
+        "key": "v",
+        "macosKeyCode": 9,
+        "modifiers": [],
+        "display": "V",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "h",
+        "macosKeyCode": 4,
+        "modifiers": [],
+        "display": "H",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "k",
+        "macosKeyCode": 40,
+        "modifiers": [],
+        "display": "K",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "v",
+        "macosKeyCode": 9,
+        "modifiers": [],
+        "display": "V",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 V 跨平台一致；不得注册为全局菜单 Accelerator。"
+    },
+    {
+      "id": "toolLiquify",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "液化",
+      "subtitle": null,
+      "searchAliases": "liquify warp yehua",
+      "macosDefault": {
+        "type": "key",
+        "key": "q",
+        "macosKeyCode": 12,
+        "modifiers": [],
+        "display": "Q",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "m",
+        "macosKeyCode": 46,
+        "modifiers": [],
+        "display": "M",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "q",
+        "macosKeyCode": 12,
+        "modifiers": [],
+        "display": "Q",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "x",
+        "macosKeyCode": 7,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘X",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "默认单键 Q；Photoshop 习惯预设将 ⇧⌘X 映射为 Windows 原生 Ctrl+Shift+X（与 Photoshop Windows 一致）。"
+    },
+    {
+      "id": "toolTransform",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "自由变换",
+      "subtitle": null,
+      "searchAliases": "free transform scale rotate bianhuan",
+      "macosDefault": {
+        "type": "key",
+        "key": "t",
+        "macosKeyCode": 17,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘T",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "t",
+        "macosKeyCode": 17,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘T",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "t",
+        "macosKeyCode": 17,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘T",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "t",
+        "macosKeyCode": 17,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘T",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘T → Windows Ctrl+T。若工具菜单与编辑菜单同时展示「自由变换」，仅一处绑定原生 Accelerator，另一处只显示动态后缀文本且随重绑同步刷新（审计 #33 教训）。"
+    },
+    {
+      "id": "toolHand",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "抓手",
+      "subtitle": null,
+      "searchAliases": "hand pan zhuashou",
+      "macosDefault": {
+        "type": "key",
+        "key": "h",
+        "macosKeyCode": 4,
+        "modifiers": [],
+        "display": "H",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "comma",
+        "macosKeyCode": 43,
+        "modifiers": [],
+        "display": ",",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "h",
+        "macosKeyCode": 4,
+        "modifiers": [],
+        "display": "H",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "h",
+        "macosKeyCode": 4,
+        "modifiers": [],
+        "display": "H",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 H 跨平台一致；左手方案 `,` 需按扫描码 0x33 兼容中文逗号 `，`。"
+    },
+    {
+      "id": "toolZoom",
+      "category": "tools",
+      "kind": "springTool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "缩放",
+      "subtitle": "轻按切换缩放工具，按住拖动临时平滑缩放",
+      "searchAliases": "zoom magnify suofang",
+      "macosDefault": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [],
+        "display": "Z",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "p",
+        "macosKeyCode": 35,
+        "modifiers": [],
+        "display": "P",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [],
+        "display": "Z",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [],
+        "display": "Z",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "弹簧工具（Spring-Loaded Tool）：短按切换缩放工具，按住拖动临时平滑缩放并回弹原工具；仅当绑定为无修饰键单键时启用弹簧行为。Windows 需注意 Alt+左键点击缩小与菜单助记符抑制。"
+    },
+    {
+      "id": "brushSizeDecrease",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "减小笔尖大小",
+      "subtitle": null,
+      "searchAliases": "brush size smaller decrease bijian daxiao",
+      "macosDefault": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [],
+        "display": "[",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [],
+        "display": "[",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [],
+        "display": "[",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [],
+        "display": "[",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 `[` 必须按硬件扫描码 0x1A 匹配以兼容微软拼音/搜狗/Rime 的 `【`；务必在菜单/命令表中注册，防止重绑为 Ctrl+... 后静默失效；支持长按连发（repeatable）。"
+    },
+    {
+      "id": "brushSizeIncrease",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "增大笔尖大小",
+      "subtitle": null,
+      "searchAliases": "brush size larger increase bijian daxiao",
+      "macosDefault": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [],
+        "display": "]",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [],
+        "display": "]",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [],
+        "display": "]",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [],
+        "display": "]",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "单键 `]` 必须按硬件扫描码 0x1B 匹配以兼容中文输入法 `】`；务必在菜单/命令表中注册；支持长按连发（repeatable）。"
+    },
+    {
+      "id": "brushHardnessDecrease",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "降低笔刷硬度",
+      "subtitle": null,
+      "searchAliases": "brush hardness softer decrease yingdu",
+      "macosDefault": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧[",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧[",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧[",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧[",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "Shift+`[` 按扫描码 0x1A + Shift 匹配（避免中文 IME 发出 `｛`/`「`）；必须在命令表中注册以防重绑为 Ctrl+... 后失效；支持长按连发。"
+    },
+    {
+      "id": "brushHardnessIncrease",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "提高笔刷硬度",
+      "subtitle": null,
+      "searchAliases": "brush hardness harder increase yingdu",
+      "macosDefault": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧]",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧]",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧]",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧]",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "Shift+`]` 按扫描码 0x1B + Shift 匹配（避免中文 IME 发出 `｝`/`」`）；必须在命令表中注册；支持长按连发。"
+    },
+    {
+      "id": "colorToggleTransparent",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "透明色（画笔橡皮模式）",
+      "subtitle": "保持当前笔刷材质，一键切换透明擦除模式",
+      "searchAliases": "transparent color eraser csp toumingse xiangpi",
+      "macosDefault": {
+        "type": "key",
+        "key": "c",
+        "macosKeyCode": 8,
+        "modifiers": [],
+        "display": "C",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "l",
+        "macosKeyCode": 37,
+        "modifiers": [],
+        "display": "L",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "c",
+        "macosKeyCode": 8,
+        "modifiers": [],
+        "display": "C",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "c",
+        "macosKeyCode": 8,
+        "modifiers": [],
+        "display": "C",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认单键 C（与 CSP 一致）；Color Studio 按钮 Tooltip、右键菜单与 Toast 提示必须动态读取当前绑定字符串，不可硬编码 \"C\"（审计 #33 教训）。"
+    },
+    {
+      "id": "colorToggleBackgroundTransparent",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "将背景色设为透明",
+      "subtitle": "设为透明后配合交换前背景色即可当橡皮使用",
+      "searchAliases": "background transparent color beijing toumingse",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；若用户重绑为 Ctrl+/Alt+ 组合键，菜单与命令路由需完整生效。"
+    },
+    {
+      "id": "colorSwap",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "交换前景与背景色",
+      "subtitle": null,
+      "searchAliases": "swap foreground background color jiaohuan",
+      "macosDefault": {
+        "type": "key",
+        "key": "x",
+        "macosKeyCode": 7,
+        "modifiers": [],
+        "display": "X",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "quote",
+        "macosKeyCode": 39,
+        "modifiers": [],
+        "display": "'",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "x",
+        "macosKeyCode": 7,
+        "modifiers": [],
+        "display": "X",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "x",
+        "macosKeyCode": 7,
+        "modifiers": [],
+        "display": "X",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认单键 X；所有颜色面板与 Toast 提示（如背景设为透明后的提示）必须动态插值当前绑定键名，不可硬编码 \"X\"。"
+    },
+    {
+      "id": "colorResetDefault",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "恢复默认黑白色",
+      "subtitle": null,
+      "searchAliases": "default black white color heibai",
+      "macosDefault": {
+        "type": "key",
+        "key": "d",
+        "macosKeyCode": 2,
+        "modifiers": [],
+        "display": "D",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "quote",
+        "macosKeyCode": 39,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧'",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "d",
+        "macosKeyCode": 2,
+        "modifiers": [],
+        "display": "D",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "d",
+        "macosKeyCode": 2,
+        "modifiers": [],
+        "display": "D",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认单键 D；左手方案为 Shift+`'`（扫描码 0x28），须动态更新 Tooltip。"
+    },
+    {
+      "id": "eraserSyncToCurrentBrush",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "橡皮同步当前画笔",
+      "subtitle": "将橡皮擦笔刷同步为当前画笔预设",
+      "searchAliases": "eraser sync brush preset tongbu",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单中已注册以便用户绑定 Ctrl+ 组合键。"
+    },
+    {
+      "id": "brushTogglePigment",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换颜料混色",
+      "subtitle": null,
+      "searchAliases": "pigment spectral mix yanliao",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单中已注册以便用户绑定 Ctrl+ 组合键。"
+    },
+    {
+      "id": "brushTogglePressureSize",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换笔压控制大小",
+      "subtitle": null,
+      "searchAliases": "pressure size biya",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单中已注册以便用户绑定 Ctrl+ 组合键。"
+    },
+    {
+      "id": "brushTogglePressureOpacity",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换笔压控制不透明度",
+      "subtitle": null,
+      "searchAliases": "pressure opacity biya",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单中已注册以便用户绑定 Ctrl+ 组合键。"
+    },
+    {
+      "id": "brushTogglePressureFlow",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换笔压控制流量",
+      "subtitle": null,
+      "searchAliases": "pressure flow biya",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单中已注册以便用户绑定 Ctrl+ 组合键。"
+    },
+    {
+      "id": "smudgeToggleAxisLock",
+      "category": "brushAndColor",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换涂抹双轴锁定",
+      "subtitle": null,
+      "searchAliases": "smudge axis lock",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单中已注册以便用户绑定 Ctrl+ 组合键。"
+    },
+    {
+      "id": "gesturePan",
+      "category": "canvasGestures",
+      "kind": "canvasGesture",
+      "gestureVerb": "拖动",
+      "repeatable": false,
+      "title": "临时抓手平移画布",
+      "subtitle": null,
+      "searchAliases": "pan hand space drag pingyi",
+      "macosDefault": {
+        "type": "gesture",
+        "key": "space",
+        "macosKeyCode": 49,
+        "modifiers": [],
+        "display": "空格 + 拖动",
+        "specificity": 100
+      },
+      "macosLeftHanded": {
+        "type": "gesture",
+        "key": "space",
+        "macosKeyCode": 49,
+        "modifiers": [],
+        "display": "空格 + 拖动",
+        "specificity": 100
+      },
+      "macosCsp": {
+        "type": "gesture",
+        "key": "space",
+        "macosKeyCode": 49,
+        "modifiers": [],
+        "display": "空格 + 拖动",
+        "specificity": 100
+      },
+      "macosPhotoshop": {
+        "type": "gesture",
+        "key": "space",
+        "macosKeyCode": 49,
+        "modifiers": [],
+        "display": "空格 + 拖动",
+        "specificity": 100
+      },
+      "windowsAdaptationNote": "空格+拖动跨平台一致（扫描码 0x39）；Windows 需防止焦点停留在工具栏按钮时按 Space 误触发按钮点击，并在画布 HWND 禁用或抑制 IME 组合窗避免 Space 被输入法吞噬。"
+    },
+    {
+      "id": "gestureRotate",
+      "category": "canvasGestures",
+      "kind": "canvasGesture",
+      "gestureVerb": "拖动",
+      "repeatable": false,
+      "title": "临时旋转画布",
+      "subtitle": null,
+      "searchAliases": "rotate canvas drag xuanzhuan",
+      "macosDefault": {
+        "type": "gesture",
+        "key": "r",
+        "macosKeyCode": 15,
+        "modifiers": [],
+        "display": "R + 拖动",
+        "specificity": 100
+      },
+      "macosLeftHanded": {
+        "type": "gesture",
+        "key": "period",
+        "macosKeyCode": 47,
+        "modifiers": [],
+        "display": ". + 拖动",
+        "specificity": 100
+      },
+      "macosCsp": {
+        "type": "gesture",
+        "key": "r",
+        "macosKeyCode": 15,
+        "modifiers": [],
+        "display": "R + 拖动",
+        "specificity": 100
+      },
+      "macosPhotoshop": {
+        "type": "gesture",
+        "key": "r",
+        "macosKeyCode": 15,
+        "modifiers": [],
+        "display": "R + 拖动",
+        "specificity": 100
+      },
+      "windowsAdaptationNote": "默认 R+拖动（扫描码 0x13）；左手方案 `.`+拖动（扫描码 0x34）。按键捕获函数 `shouldCaptureGestureKey` 必须优先放行显式绑定的组合键（如 Shift+R / Alt+R，审计 #33 教训）。"
+    },
+    {
+      "id": "gestureRotateAlt",
+      "category": "canvasGestures",
+      "kind": "canvasGesture",
+      "gestureVerb": "拖动",
+      "repeatable": false,
+      "title": "临时旋转画布（备用）",
+      "subtitle": "备用画布旋转手势；如将 ⌥+空格 分配给调笔尖可自动解绑",
+      "searchAliases": "rotate canvas alt option space drag xuanzhuan",
+      "macosDefault": {
+        "type": "gesture",
+        "key": "space",
+        "macosKeyCode": 49,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥ + 空格 + 拖动",
+        "specificity": 110
+      },
+      "macosLeftHanded": null,
+      "macosCsp": {
+        "type": "gesture",
+        "key": "space",
+        "macosKeyCode": 49,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧ + 空格 + 拖动",
+        "specificity": 110
+      },
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "⚠️ Windows 端高危平台差异！macOS 默认为 `⌥ + 空格 + 拖动`，但 Windows 原生保留 `Alt + Space` 触发 Win32 窗口系统菜单（WM_SYSCOMMAND / SC_KEYMENU）。Windows 端必须独立研究：建议默认改为 `Shift + Space + 拖动`（与 CSP Windows 一致）或默认留空；若允许用户自定义为 `Alt + Space + 拖动`，画布聚焦时必须精确拦截 WM_SYSKEYDOWN / WM_SYSCHAR / WM_SYSCOMMAND(SC_KEYMENU) 且不破坏画布外无障碍系统菜单。"
+    },
+    {
+      "id": "gestureResizeBrush",
+      "category": "canvasGestures",
+      "kind": "canvasGesture",
+      "gestureVerb": "拖动",
+      "repeatable": false,
+      "title": "拖动调整笔尖大小",
+      "subtitle": "左右拖动调节笔尖直径，可选上下拖动调节硬度",
+      "searchAliases": "resize brush drag size hardness alt space control option tiaobi daxiao",
+      "macosDefault": {
+        "type": "gesture",
+        "key": null,
+        "macosKeyCode": null,
+        "modifiers": [
+          "control",
+          "option"
+        ],
+        "display": "⌃⌥ + 拖动",
+        "specificity": 20
+      },
+      "macosLeftHanded": {
+        "type": "gesture",
+        "key": null,
+        "macosKeyCode": null,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘ + 拖动",
+        "specificity": 20
+      },
+      "macosCsp": {
+        "type": "gesture",
+        "key": null,
+        "macosKeyCode": null,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘ + 拖动",
+        "specificity": 20
+      },
+      "macosPhotoshop": {
+        "type": "gesture",
+        "key": null,
+        "macosKeyCode": null,
+        "modifiers": [
+          "control",
+          "option"
+        ],
+        "display": "⌃⌥ + 拖动",
+        "specificity": 20
+      },
+      "windowsAdaptationNote": "⚠️ Windows 端必须独立研究与原生设计！绝不可照搬 macOS `⌃⌥ + 拖动` 或 `⌥⌘ + 拖动`：Windows Photoshop/Krita 行业第一标准是 `Alt + 右键拖动`（强烈建议扩展 GestureTrigger 支持 mouseButton 字段：left/right/middle），而 CSP Windows 采用 `Ctrl + Alt + 左键拖动`。若使用 `Ctrl + Alt`，必须警惕欧洲/ISO 键盘上的 AltGr 键会伪造 `Left Ctrl + Right Alt`（需用扫描码/KF_EXTENDED 区分）；左手预设也须独立适配 Windows 笔记本缺乏右侧修饰键的硬件现状。"
+    },
+    {
+      "id": "gestureEyedropper",
+      "category": "canvasGestures",
+      "kind": "canvasGesture",
+      "gestureVerb": "点击/拖动",
+      "repeatable": false,
+      "title": "临时吸管取色",
+      "subtitle": "在画笔、橡皮、涂抹或柳叶笔下按住临时取色",
+      "searchAliases": "eyedropper alt option pick quse",
+      "macosDefault": {
+        "type": "gesture",
+        "key": null,
+        "macosKeyCode": null,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥ + 点击/拖动",
+        "specificity": 10
+      },
+      "macosLeftHanded": {
+        "type": "gesture",
+        "key": null,
+        "macosKeyCode": null,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥ + 点击/拖动",
+        "specificity": 10
+      },
+      "macosCsp": {
+        "type": "gesture",
+        "key": null,
+        "macosKeyCode": null,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥ + 点击/拖动",
+        "specificity": 10
+      },
+      "macosPhotoshop": {
+        "type": "gesture",
+        "key": null,
+        "macosKeyCode": null,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥ + 点击/拖动",
+        "specificity": 10
+      },
+      "windowsAdaptationNote": "⚠️ Windows 端关键陷阱！macOS `⌥` → Windows `Alt + 左键点击/拖动`。在 Win32/WinUI 中单按并松开 `Alt` 默认会激活窗口菜单栏/助记符焦点模式（WM_SYSKEYUP / SC_KEYMENU），导致后续画布按键全部失效！画布必须抑制纯 Alt 释放时的菜单栏激活。"
+    },
+    {
+      "id": "viewFit",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "适合窗口",
+      "subtitle": null,
+      "searchAliases": "fit window shihe",
+      "macosDefault": {
+        "type": "key",
+        "key": "digit0",
+        "macosKeyCode": 29,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘0",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "digit0",
+        "macosKeyCode": 29,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘0",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "digit0",
+        "macosKeyCode": 29,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘0",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "digit0",
+        "macosKeyCode": 29,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘0",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘0 → Windows Ctrl+0（标准菜单 Accelerator）。"
+    },
+    {
+      "id": "viewActualPixels",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "实际像素 (100%)",
+      "subtitle": null,
+      "searchAliases": "actual pixels 100%",
+      "macosDefault": {
+        "type": "key",
+        "key": "digit1",
+        "macosKeyCode": 18,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘1",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "digit1",
+        "macosKeyCode": 18,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘1",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "digit1",
+        "macosKeyCode": 18,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘1",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "digit1",
+        "macosKeyCode": 18,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘1",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘1 → Windows Ctrl+1（标准菜单 Accelerator）。"
+    },
+    {
+      "id": "viewZoomIn",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "放大画布",
+      "subtitle": null,
+      "searchAliases": "zoom in fangda",
+      "macosDefault": {
+        "type": "key",
+        "key": "equal",
+        "macosKeyCode": 24,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘=",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "equal",
+        "macosKeyCode": 24,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘=",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "equal",
+        "macosKeyCode": 24,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘=",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "equal",
+        "macosKeyCode": 24,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘=",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘= → Windows Ctrl+=（同时建议兼容 Ctrl+NumPad+；支持长按连发）。"
+    },
+    {
+      "id": "viewZoomOut",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "缩小画布",
+      "subtitle": null,
+      "searchAliases": "zoom out suoxiao",
+      "macosDefault": {
+        "type": "key",
+        "key": "minus",
+        "macosKeyCode": 27,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘-",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "minus",
+        "macosKeyCode": 27,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘-",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "minus",
+        "macosKeyCode": 27,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘-",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "minus",
+        "macosKeyCode": 27,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘-",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘- → Windows Ctrl+-（同时建议兼容 Ctrl+NumPad-；支持长按连发）。"
+    },
+    {
+      "id": "viewFlipHorizontal",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "水平翻转视图",
+      "subtitle": null,
+      "searchAliases": "flip horizontal mirror fanzhuan",
+      "macosDefault": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [],
+        "display": "F",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "slash",
+        "macosKeyCode": 44,
+        "modifiers": [],
+        "display": "/",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [],
+        "display": "F",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [],
+        "display": "F",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认单键 F；左手方案 `/`（扫描码 0x35），须兼容中文输入法全角斜杠 `／`。"
+    },
+    {
+      "id": "viewFlipVertical",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "垂直翻转视图",
+      "subtitle": null,
+      "searchAliases": "flip vertical mirror fanzhuan",
+      "macosDefault": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧F",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "slash",
+        "macosKeyCode": 44,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧/",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧F",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "⇧F",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认 Shift+F；左手方案 Shift+`/`（扫描码 0x35 + Shift），不得注册为全局菜单 Accelerator。"
+    },
+    {
+      "id": "viewRotateLeft",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "向左旋转 15°",
+      "subtitle": null,
+      "searchAliases": "rotate left ccw",
+      "macosDefault": {
+        "type": "key",
+        "key": "comma",
+        "macosKeyCode": 43,
+        "modifiers": [],
+        "display": ",",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "minus",
+        "macosKeyCode": 27,
+        "modifiers": [],
+        "display": "-",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "comma",
+        "macosKeyCode": 43,
+        "modifiers": [],
+        "display": ",",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "comma",
+        "macosKeyCode": 43,
+        "modifiers": [],
+        "display": ",",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认 `,`（扫描码 0x33，兼容中文 `，`）；左手方案 `-`（扫描码 0x0C）；支持长按连发。"
+    },
+    {
+      "id": "viewRotateRight",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "向右旋转 15°",
+      "subtitle": null,
+      "searchAliases": "rotate right cw",
+      "macosDefault": {
+        "type": "key",
+        "key": "period",
+        "macosKeyCode": 47,
+        "modifiers": [],
+        "display": ".",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "equal",
+        "macosKeyCode": 24,
+        "modifiers": [],
+        "display": "=",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "period",
+        "macosKeyCode": 47,
+        "modifiers": [],
+        "display": ".",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "period",
+        "macosKeyCode": 47,
+        "modifiers": [],
+        "display": ".",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认 `.`（扫描码 0x34，兼容中文 `。`）；左手方案 `=`（扫描码 0x0D）；支持长按连发。"
+    },
+    {
+      "id": "viewResetOrientation",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "重置旋转与翻转",
+      "subtitle": null,
+      "searchAliases": "reset view rotation flip",
+      "macosDefault": {
+        "type": "key",
+        "key": "backslash",
+        "macosKeyCode": 42,
+        "modifiers": [],
+        "display": "\\",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "backslash",
+        "macosKeyCode": 42,
+        "modifiers": [],
+        "display": "\\",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "backslash",
+        "macosKeyCode": 42,
+        "modifiers": [],
+        "display": "\\",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "backslash",
+        "macosKeyCode": 42,
+        "modifiers": [],
+        "display": "\\",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认 `\\`（扫描码 0x2B，兼容中文顿号 `、`）；注意画布顶部方向重置按钮 Tooltip 需随方案动态同步。"
+    },
+    {
+      "id": "viewToggleFullScreen",
+      "category": "view",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "进入或退出全屏",
+      "subtitle": null,
+      "searchAliases": "fullscreen quanping",
+      "macosDefault": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "control",
+          "command"
+        ],
+        "display": "⌃⌘F",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "control",
+          "command"
+        ],
+        "display": "⌃⌘F",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "control",
+          "command"
+        ],
+        "display": "⌃⌘F",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "control",
+          "command"
+        ],
+        "display": "⌃⌘F",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "⚠️ 不可照搬 macOS `⌃⌘F`！Windows 桌面应用标准全屏快捷键为 `F11`（且 Windows 无 Command 键）。"
+    },
+    {
+      "id": "layerNew",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "新建图层",
+      "subtitle": null,
+      "searchAliases": "new layer xinjian tuceng",
+      "macosDefault": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘N",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘N",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘N",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘N",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⇧⌘N → Windows Ctrl+Shift+N。"
+    },
+    {
+      "id": "layerNewGroup",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "新建空组",
+      "subtitle": null,
+      "searchAliases": "new group folder zu",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单已注册以便支持 Ctrl+ 组合键重绑。"
+    },
+    {
+      "id": "layerGroupActive",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "从当前图层建立组",
+      "subtitle": null,
+      "searchAliases": "group layer bianzu",
+      "macosDefault": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘G",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘G → Windows Ctrl+G。"
+    },
+    {
+      "id": "layerToggleVisible",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "显示或隐藏当前图层",
+      "subtitle": null,
+      "searchAliases": "hide show layer visibility",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单已注册以便支持 Ctrl+ 组合键重绑。"
+    },
+    {
+      "id": "layerDuplicate",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "复制图层",
+      "subtitle": null,
+      "searchAliases": "duplicate layer fuzhi",
+      "macosDefault": {
+        "type": "key",
+        "key": "j",
+        "macosKeyCode": 38,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘J",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "j",
+        "macosKeyCode": 38,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘J",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "j",
+        "macosKeyCode": 38,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘J",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "j",
+        "macosKeyCode": 38,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘J",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘J → Windows Ctrl+J。"
+    },
+    {
+      "id": "layerRename",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "重命名图层…",
+      "subtitle": null,
+      "searchAliases": "rename layer chongmingming",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定（Windows 用户也习惯 F2 重命名图层，可在 Windows 端独立评估是否设为默认或保留未绑，注意不可在文本输入时劫持）。"
+    },
+    {
+      "id": "layerMoveUp",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "上移一层",
+      "subtitle": null,
+      "searchAliases": "layer up shangyi",
+      "macosDefault": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘]",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘]",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘]",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "rightBracket",
+        "macosKeyCode": 30,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘]",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘] → Windows Ctrl+]（按扫描码 0x1B 匹配以防中文 IME 失效；支持长按连发）。"
+    },
+    {
+      "id": "layerMoveDown",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "下移一层",
+      "subtitle": null,
+      "searchAliases": "layer down xiayi",
+      "macosDefault": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘[",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘[",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘[",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "leftBracket",
+        "macosKeyCode": 33,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘[",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘[ → Windows Ctrl+[（按扫描码 0x1A 匹配以防中文 IME 失效；支持长按连发）。"
+    },
+    {
+      "id": "layerToggleClipping",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "创建或释放剪切蒙版",
+      "subtitle": null,
+      "searchAliases": "clipping mask jianqie",
+      "macosDefault": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘G",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌥⌘G → Windows Ctrl+Alt+G（Photoshop Windows 标准；注意 ISO 键盘 AltGr 检测）。"
+    },
+    {
+      "id": "layerToggleAlphaLock",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "锁定透明像素",
+      "subtitle": null,
+      "searchAliases": "alpha lock transparent suoding",
+      "macosDefault": {
+        "type": "key",
+        "key": "slash",
+        "macosKeyCode": 44,
+        "modifiers": [],
+        "display": "/",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "quote",
+        "macosKeyCode": 39,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘'",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "slash",
+        "macosKeyCode": 44,
+        "modifiers": [],
+        "display": "/",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "slash",
+        "macosKeyCode": 44,
+        "modifiers": [],
+        "display": "/",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "默认单键 `/`（扫描码 0x35，兼容中文 `／`）；禁止绑定为全局菜单 Accelerator，仅在菜单显示后缀提示！左手方案 macOS `⌘'` → Windows 需评估 `Ctrl+'` 在笔记本上的可达性。"
+    },
+    {
+      "id": "layerLoadAlpha",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "载入图层像素",
+      "subtitle": null,
+      "searchAliases": "load alpha selection",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单已注册以便支持 Ctrl+ 组合键重绑。"
+    },
+    {
+      "id": "layerMergeDown",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "向下合并",
+      "subtitle": null,
+      "searchAliases": "merge down hebing",
+      "macosDefault": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘E",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘E → Windows Ctrl+E。"
+    },
+    {
+      "id": "layerMergeGroup",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "合并当前组",
+      "subtitle": null,
+      "searchAliases": "merge group hebing",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保菜单已注册以便支持 Ctrl+ 组合键重绑。"
+    },
+    {
+      "id": "layerMergeVisible",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "合并可见图层",
+      "subtitle": null,
+      "searchAliases": "merge visible hebing",
+      "macosDefault": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘E",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⇧⌘E → Windows Ctrl+Shift+E。"
+    },
+    {
+      "id": "layerDelete",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "删除图层",
+      "subtitle": null,
+      "searchAliases": "delete layer shanchu",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；注意若用户绑定 Delete/Backspace，不得在重命名图层等 TextBox 聚焦时误删图层。"
+    },
+    {
+      "id": "layerMaskToggleSolo",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "单独查看蒙版",
+      "subtitle": null,
+      "searchAliases": "solo mask preview mengban",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保图层蒙版子菜单已注册以便支持 Ctrl+ 组合键重绑。"
+    },
+    {
+      "id": "layerMaskToggleEnabled",
+      "category": "layers",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "启用或停用蒙版",
+      "subtitle": null,
+      "searchAliases": "toggle mask disable enable mengban",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；菜单项标题在「启用蒙版 / 停用蒙版」间动态切换时，需保持快捷后缀同步刷新。"
+    },
+    {
+      "id": "selectionDeselect",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "取消选择",
+      "subtitle": null,
+      "searchAliases": "deselect clear selection quxiao xuanqu",
+      "macosDefault": {
+        "type": "key",
+        "key": "d",
+        "macosKeyCode": 2,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘D",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "d",
+        "macosKeyCode": 2,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘D",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "d",
+        "macosKeyCode": 2,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘D",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "d",
+        "macosKeyCode": 2,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘D",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘D → Windows Ctrl+D。"
+    },
+    {
+      "id": "selectionInvert",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "反向选区",
+      "subtitle": null,
+      "searchAliases": "invert selection fanxuan",
+      "macosDefault": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘I",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘I",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘I",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘I",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⇧⌘I → Windows Ctrl+Shift+I。"
+    },
+    {
+      "id": "selectionRefine",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "羽化/扩展选区…",
+      "subtitle": null,
+      "searchAliases": "feather expand selection yuhua",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保选择菜单已注册以便支持 Ctrl+ 组合键重绑。"
+    },
+    {
+      "id": "editFillForeground",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "用前景色填充",
+      "subtitle": null,
+      "searchAliases": "fill foreground color tianchong",
+      "macosDefault": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥⌫",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥⌫",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥⌫",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [
+          "option"
+        ],
+        "display": "⌥⌫",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "macOS ⌥⌫ → Windows Alt+Backspace（与 Photoshop Windows 一致；同时建议兼容 Alt+Delete）。注意抑制 Alt 释放激活菜单栏。"
+    },
+    {
+      "id": "editFillBackground",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "用背景色填充",
+      "subtitle": null,
+      "searchAliases": "fill background color tianchong",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定（Photoshop Windows 常见 Ctrl+Backspace，可供参考）；确保菜单已注册。"
+    },
+    {
+      "id": "editClearPixels",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "清除选中像素",
+      "subtitle": null,
+      "searchAliases": "clear delete pixels qingchu",
+      "macosDefault": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [],
+        "display": "⌫",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [],
+        "display": "⌫",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [],
+        "display": "⌫",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [],
+        "display": "⌫",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "macOS ⌫（兼认 ⌦）→ Windows 建议默认 Delete（VK_DELETE）并兼认 Backspace（VK_BACK），禁止在任何 TextBox 聚焦时拦截。"
+    },
+    {
+      "id": "transformFlipH",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "变换水平翻转",
+      "subtitle": null,
+      "searchAliases": "transform flip horizontal",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保编辑菜单已注册。"
+    },
+    {
+      "id": "transformFlipV",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "变换垂直翻转",
+      "subtitle": null,
+      "searchAliases": "transform flip vertical",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保编辑菜单已注册。"
+    },
+    {
+      "id": "transformRotate90",
+      "category": "selection",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "变换顺时针旋转 90°",
+      "subtitle": null,
+      "searchAliases": "transform rotate 90",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保编辑菜单已注册。"
+    },
+    {
+      "id": "editUndo",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "撤销",
+      "subtitle": null,
+      "searchAliases": "undo chexiao",
+      "macosDefault": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘Z",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘⌫",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘Z",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘Z",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘Z → Windows Ctrl+Z；左手方案 macOS 为 `⌘⌫`（右侧 ⌘ + Backspace），⚠️ Windows 笔记本往往缺少干净的 Right Ctrl 或被 Copilot/Fn 键取代，左手撤销键位须在 Windows 端独立调研（如评估 Right Ctrl+Backspace、Right Alt+Backspace 或 Enter/数字小键盘方案）。支持长按连发。"
+    },
+    {
+      "id": "editRedo",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": true,
+      "title": "重做",
+      "subtitle": null,
+      "searchAliases": "redo chongzuo",
+      "macosDefault": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘Z",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "delete",
+        "macosKeyCode": 51,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘⌫",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘Z",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "z",
+        "macosKeyCode": 6,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘Z",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⇧⌘Z → Windows Ctrl+Shift+Z（Windows 端可独立评估是否在无冲突时兼认 Ctrl+Y，或让用户自由重绑）；左手方案同理需独立评估右侧修饰键可达性。支持长按连发。"
+    },
+    {
+      "id": "editSearch",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "搜索…",
+      "subtitle": null,
+      "searchAliases": "search find sousuo",
+      "macosDefault": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘F",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘F",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘F",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "f",
+        "macosKeyCode": 3,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘F",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘F → Windows Ctrl+F（在快捷键设置窗口自身聚焦时同样用 Ctrl+F 聚焦搜索框）。"
+    },
+    {
+      "id": "fileNew",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "新建画布…",
+      "subtitle": null,
+      "searchAliases": "new canvas xinjian",
+      "macosDefault": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘N",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘N",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘N",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "n",
+        "macosKeyCode": 45,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘N",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘N → Windows Ctrl+N。"
+    },
+    {
+      "id": "fileOpen",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "打开或导入 PSD/图片…",
+      "subtitle": null,
+      "searchAliases": "open import psd dakai",
+      "macosDefault": {
+        "type": "key",
+        "key": "o",
+        "macosKeyCode": 31,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘O",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "o",
+        "macosKeyCode": 31,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘O",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "o",
+        "macosKeyCode": 31,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘O",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "o",
+        "macosKeyCode": 31,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘O",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘O → Windows Ctrl+O。"
+    },
+    {
+      "id": "filePlaceImage",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "添加图片为图层…",
+      "subtitle": null,
+      "searchAliases": "place image layer tupian",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保文件菜单已注册。"
+    },
+    {
+      "id": "fileCanvasProperties",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "画布属性…",
+      "subtitle": null,
+      "searchAliases": "canvas properties size dpi",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保文件菜单已注册。"
+    },
+    {
+      "id": "fileReturnGallery",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "返回作品库",
+      "subtitle": null,
+      "searchAliases": "gallery return library zuopinku",
+      "macosDefault": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘G",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "g",
+        "macosKeyCode": 5,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘G",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⇧⌘G → Windows Ctrl+Shift+G。"
+    },
+    {
+      "id": "fileSave",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "保存画稿",
+      "subtitle": null,
+      "searchAliases": "save baocun",
+      "macosDefault": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘S",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘S",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘S",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [
+          "command"
+        ],
+        "display": "⌘S",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌘S → Windows Ctrl+S。"
+    },
+    {
+      "id": "fileSaveAs",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "另存为…",
+      "subtitle": null,
+      "searchAliases": "save as lingcunwei",
+      "macosDefault": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘S",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘S",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘S",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "s",
+        "macosKeyCode": 1,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘S",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⇧⌘S → Windows Ctrl+Shift+S。"
+    },
+    {
+      "id": "fileExport",
+      "category": "fileAndEdit",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "导出 PNG / JPEG…",
+      "subtitle": null,
+      "searchAliases": "export png jpeg daochu",
+      "macosDefault": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "option",
+          "shift",
+          "command"
+        ],
+        "display": "⌥⇧⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "option",
+          "shift",
+          "command"
+        ],
+        "display": "⌥⇧⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "option",
+          "shift",
+          "command"
+        ],
+        "display": "⌥⇧⌘E",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "e",
+        "macosKeyCode": 14,
+        "modifiers": [
+          "option",
+          "shift",
+          "command"
+        ],
+        "display": "⌥⇧⌘E",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌥⇧⌘E → Windows Ctrl+Alt+Shift+E（注意 ISO 键盘 AltGr 与显卡驱动全局热键冲突排查）。"
+    },
+    {
+      "id": "panelToggleInspector",
+      "category": "workspace",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "显示或隐藏检查器",
+      "subtitle": null,
+      "searchAliases": "inspector sidebar jianchaqi",
+      "macosDefault": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘I",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘I",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘I",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "i",
+        "macosKeyCode": 34,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘I",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌥⌘I → Windows Ctrl+Alt+I（注意排查 Intel/AMD/NVIDIA 显卡控制面板全局热键冲突及 AltGr）。"
+    },
+    {
+      "id": "panelBrushLibrary",
+      "category": "workspace",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "打开笔刷库",
+      "subtitle": null,
+      "searchAliases": "brush library bishuku",
+      "macosDefault": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘B",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘B",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘B",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [
+          "shift",
+          "command"
+        ],
+        "display": "⇧⌘B",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⇧⌘B → Windows Ctrl+Shift+B。"
+    },
+    {
+      "id": "panelBrushParams",
+      "category": "workspace",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "显示笔刷参数",
+      "subtitle": null,
+      "searchAliases": "brush parameters studio bishu canshu",
+      "macosDefault": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘B",
+        "isMenuAccelerator": true
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘B",
+        "isMenuAccelerator": true
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘B",
+        "isMenuAccelerator": true
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "b",
+        "macosKeyCode": 11,
+        "modifiers": [
+          "option",
+          "command"
+        ],
+        "display": "⌥⌘B",
+        "isMenuAccelerator": true
+      },
+      "windowsAdaptationNote": "macOS ⌥⌘B → Windows Ctrl+Alt+B（注意 ISO 键盘 AltGr 区分）。"
+    },
+    {
+      "id": "panelReference",
+      "category": "workspace",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "显示或隐藏参考图",
+      "subtitle": null,
+      "searchAliases": "reference image cankaotu",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；注意参考图按钮 Tooltip 需随绑定变更实时同步。"
+    },
+    {
+      "id": "panelGradientMap",
+      "category": "workspace",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "渐变映射…",
+      "subtitle": null,
+      "searchAliases": "gradient map jianbian yingshe",
+      "macosDefault": null,
+      "macosLeftHanded": null,
+      "macosCsp": null,
+      "macosPhotoshop": null,
+      "windowsAdaptationNote": "默认未绑定；确保图层菜单已注册以便支持 Ctrl+ 组合键重绑。"
+    }
+  ]
+}

@@ -327,8 +327,8 @@ fn export_bmp_banded<W: Write>(
     let mut row_srgb = vec![0u8; row_bytes as usize];
     let mut remaining = height;
     while remaining > 0 {
-        let bh = TILE_SIDE.min(remaining);
-        let y_start = remaining - bh;
+        let y_start = ((remaining - 1) / TILE_SIDE) * TILE_SIDE;
+        let bh = remaining - y_start;
         let len = (width as usize) * (bh as usize) * 4;
         band.resize(len, 0);
         read_band(y_start, bh, &mut band)?;
@@ -617,6 +617,7 @@ fn import_png_streaming<R: BufReadOrSeek>(reader: R, layer_name: &str) -> IoResu
         })
         .unwrap_or(DEFAULT_DPI);
 
+    let interlaced = info.interlaced;
     let (color_type, _) = png_reader.output_color_type();
     let row_bytes = png_reader
         .output_line_size(width)
@@ -630,8 +631,55 @@ fn import_png_streaming<R: BufReadOrSeek>(reader: R, layer_name: &str) -> IoResu
     let cols = width.div_ceil(TILE_SIDE);
     let mut solids: HashMap<u32, TilePayload> = HashMap::new();
     let mut stripe_rgba = vec![0u8; (width as usize) * (TILE_SIDE as usize) * 4];
-    let mut row_buf = vec![0u8; row_bytes];
     let mut tile_buf = vec![0u8; TILE_BYTES];
+
+    if interlaced {
+        // Adam7 interlaced PNGs emit narrow sub-rows per pass in `next_row()`;
+        // decode via `next_frame()` for complete Adam7 de-interlacing while preserving
+        // ICC color_space and pHYs DPI metadata.
+        let frame_bytes = png_reader
+            .output_buffer_size()
+            .ok_or_else(|| IoError::Format("PNG 帧缓冲区尺寸溢出。".into()))?;
+        let mut frame = Vec::new();
+        frame
+            .try_reserve_exact(frame_bytes)
+            .map_err(|_| IoError::Format("PNG 帧内存分配失败。".into()))?;
+        frame.resize(frame_bytes, 0);
+        let frame_info = png_reader
+            .next_frame(&mut frame)
+            .map_err(|e| IoError::Format(format!("PNG 交错帧解码失败: {e}")))?;
+        let frame_stride = frame_info.line_size;
+        let expected_frame = frame_stride
+            .checked_mul(height as usize)
+            .ok_or_else(|| IoError::Format("PNG 帧字节数溢出。".into()))?;
+        if frame_info.buffer_size() < expected_frame {
+            return Err(IoError::Format("PNG 交错帧数据长度不足。".into()));
+        }
+
+        let mut y_base = 0u32;
+        while y_base < height {
+            let bh = TILE_SIDE.min(height - y_base);
+            for dy in 0..bh {
+                let src_y = (y_base + dy) as usize;
+                let src_row = &frame[src_y * frame_stride..(src_y + 1) * frame_stride];
+                let dst_row = &mut stripe_rgba
+                    [(dy as usize) * (width as usize) * 4..((dy as usize) + 1) * (width as usize) * 4];
+                convert_row_to_premul_rgba(color_type, src_row, dst_row)?;
+            }
+            write_stripe_to_tiles(
+                &stripe_rgba,
+                width,
+                bh,
+                cols,
+                y_base / TILE_SIDE,
+                &mut tile_buf,
+                &mut solids,
+                &mut doc.layers.get_mut(&active_id).unwrap().tiles,
+            )?;
+            y_base += bh;
+        }
+        return Ok(doc);
+    }
 
     let mut y_base = 0u32;
     while y_base < height {
@@ -642,36 +690,59 @@ fn import_png_streaming<R: BufReadOrSeek>(reader: R, layer_name: &str) -> IoResu
                 .map_err(|e| IoError::Format(format!("PNG 解码行失败: {e}")))?
                 .ok_or_else(|| IoError::Format("PNG 行数据提前结束。".into()))?;
             let src = row.data();
-            let row_slice = &mut row_buf[..src.len()];
-            row_slice.copy_from_slice(src);
+            if src.len() != row_bytes {
+                return Err(IoError::Format(format!(
+                    "PNG 行字节长度异常：期望 {row_bytes}，实际 {}。",
+                    src.len()
+                )));
+            }
             let dst_row = &mut stripe_rgba
                 [(dy as usize) * (width as usize) * 4..((dy as usize) + 1) * (width as usize) * 4];
-            convert_row_to_premul_rgba(color_type, row_slice, dst_row)?;
+            convert_row_to_premul_rgba(color_type, src, dst_row)?;
         }
 
-        let ty = y_base / TILE_SIDE;
-        for tx in 0..cols {
-            let x0 = tx * TILE_SIDE;
-            let tw = TILE_SIDE.min(width - x0);
-            tile_buf.fill(0);
-            for dy in 0..bh {
-                let src_off = ((dy as usize) * (width as usize) + (x0 as usize)) * 4;
-                let dst_off = (dy as usize) * (TILE_SIDE as usize) * 4;
-                tile_buf[dst_off..dst_off + (tw as usize) * 4]
-                    .copy_from_slice(&stripe_rgba[src_off..src_off + (tw as usize) * 4]);
-            }
-            if let Some(payload) = deduplicated_tile_from_buf(&tile_buf, &mut solids)? {
-                doc.layers
-                    .get_mut(&active_id)
-                    .unwrap()
-                    .tiles
-                    .insert(TileKey::new(tx, ty), payload);
-            }
-        }
+        write_stripe_to_tiles(
+            &stripe_rgba,
+            width,
+            bh,
+            cols,
+            y_base / TILE_SIDE,
+            &mut tile_buf,
+            &mut solids,
+            &mut doc.layers.get_mut(&active_id).unwrap().tiles,
+        )?;
         y_base += bh;
     }
 
     Ok(doc)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_stripe_to_tiles(
+    stripe_rgba: &[u8],
+    width: u32,
+    bh: u32,
+    cols: u32,
+    ty: u32,
+    tile_buf: &mut [u8],
+    solids: &mut HashMap<u32, TilePayload>,
+    layer_tiles: &mut HashMap<TileKey, TilePayload>,
+) -> IoResult<()> {
+    for tx in 0..cols {
+        let x0 = tx * TILE_SIDE;
+        let tw = TILE_SIDE.min(width - x0);
+        tile_buf.fill(0);
+        for dy in 0..bh {
+            let src_off = ((dy as usize) * (width as usize) + (x0 as usize)) * 4;
+            let dst_off = (dy as usize) * (TILE_SIDE as usize) * 4;
+            tile_buf[dst_off..dst_off + (tw as usize) * 4]
+                .copy_from_slice(&stripe_rgba[src_off..src_off + (tw as usize) * 4]);
+        }
+        if let Some(payload) = deduplicated_tile_from_buf(tile_buf, solids)? {
+            layer_tiles.insert(TileKey::new(tx, ty), payload);
+        }
+    }
+    Ok(())
 }
 
 pub trait BufReadOrSeek: std::io::BufRead + Seek {}
@@ -682,6 +753,26 @@ fn convert_row_to_premul_rgba(
     src: &[u8],
     dst_rgba: &mut [u8],
 ) -> IoResult<()> {
+    if dst_rgba.len() % 4 != 0 {
+        return Err(IoError::Format("PNG 目标 RGBA 行缓冲未按 4 字节对齐。".into()));
+    }
+    let pixels = dst_rgba.len() / 4;
+    let expected_src = match color_type {
+        png::ColorType::Rgba => pixels.checked_mul(4),
+        png::ColorType::Rgb => pixels.checked_mul(3),
+        png::ColorType::Grayscale => Some(pixels),
+        png::ColorType::GrayscaleAlpha => pixels.checked_mul(2),
+        png::ColorType::Indexed => {
+            return Err(IoError::Format("PNG indexed palette unexpected after EXPAND".into()));
+        }
+    }
+    .ok_or_else(|| IoError::Format("PNG 行字节长度计算溢出。".into()))?;
+    if src.len() != expected_src {
+        return Err(IoError::Format(format!(
+            "PNG 行数据长度不匹配：期望 {expected_src} 字节，实际 {} 字节。",
+            src.len()
+        )));
+    }
     match color_type {
         png::ColorType::Rgba => {
             dst_rgba.copy_from_slice(src);
@@ -713,9 +804,7 @@ fn convert_row_to_premul_rgba(
                 d[3] = a as u8;
             }
         }
-        png::ColorType::Indexed => {
-            return Err(IoError::Format("PNG indexed palette unexpected after EXPAND".into()));
-        }
+        png::ColorType::Indexed => unreachable!(),
     }
     Ok(())
 }

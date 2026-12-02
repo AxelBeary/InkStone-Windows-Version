@@ -11,10 +11,40 @@ public sealed unsafe partial class InkStoneSession
     private ulong _checkpointRevision;
     private long _documentGeneration;
     private bool _recovering;
+    private bool _explicitlyDiscarded;
     internal bool IsRecovering { get { lock (_sync) return _recovering; } }
+    internal bool HasPendingRecoveryCheckpoint { get { lock (_sync) return _checkpointPath != null; } }
     private bool _captureFailed;
     internal event Action? DeviceLost;
     internal string RecoveryMessage { get; private set; } = string.Empty;
+
+    internal void MarkChangesDiscarded()
+    {
+        lock (_sync)
+        {
+            _explicitlyDiscarded = true;
+            ForgetCheckpoint();
+        }
+    }
+
+    internal bool IsDocumentDirtyOrTransforming()
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return false;
+            return InkStoneNative.inkstone_doc_get_info(_engine, out var info) == InkStatus.Ok &&
+                   (info.IsDirty != 0 || info.HasFloatingTransform != 0);
+        }
+    }
+
+    internal ulong GetDocumentRevision()
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return 0;
+            return InkStoneNative.inkstone_doc_get_info(_engine, out var info) == InkStatus.Ok ? info.Revision : 0;
+        }
+    }
 
     private void ReleaseEngine()
     {
@@ -43,8 +73,25 @@ public sealed unsafe partial class InkStoneSession
 
     private void SetRecoverySource(Func<nint, InkStatus> restore)
     {
+        _explicitlyDiscarded = false;
         ForgetCheckpoint();
         _restoreSource = restore;
+    }
+
+    /// <summary>
+    /// Updates the device-loss restore source after an off-lock two-phase save completes.
+    /// Preserves any checkpoint if newer strokes arrived while the save was in flight.
+    /// </summary>
+    private void UpdateRecoverySourceAfterSaveLocked(ulong savedRevision, Func<nint, InkStatus> restore)
+    {
+        _explicitlyDiscarded = false;
+        _restoreSource = restore;
+        if (_engine != 0 &&
+            InkStoneNative.inkstone_doc_get_info(_engine, out var info) == InkStatus.Ok &&
+            info.Revision == savedRevision)
+        {
+            ForgetCheckpoint();
+        }
     }
 
     private void SetLibraryRecoverySource(Guid projectId) =>

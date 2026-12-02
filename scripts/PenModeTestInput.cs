@@ -15,6 +15,8 @@ public static class PenModeTestInput
         [FieldOffset(20)] public uint Flags;
         [FieldOffset(40)] public int X;
         [FieldOffset(44)] public int Y;
+        [FieldOffset(96)] public int ButtonChangeType;
+        [FieldOffset(104)] public uint PenFlags;
         [FieldOffset(108)] public uint PenMask;
         [FieldOffset(112)] public uint Pressure;
     }
@@ -26,6 +28,7 @@ public static class PenModeTestInput
         [FieldOffset(8)] public int MouseX;
         [FieldOffset(12)] public int MouseY;
         [FieldOffset(8)] public ushort VirtualKey;
+        [FieldOffset(10)] public ushort ScanCode;
         [FieldOffset(12)] public uint KeyFlags;
         [FieldOffset(20)] public uint MouseFlags;
     }
@@ -40,6 +43,11 @@ public static class PenModeTestInput
     [DllImport("user32", SetLastError = true)] private static extern uint SendInput(uint count, MouseOrKeyInput[] input, int size);
     [DllImport("user32")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32")] private static extern bool PostMessageW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp);
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hwnd, System.Text.StringBuilder sb, int max);
     [DllImport("user32", SetLastError = true)]
     private static extern IntPtr SendMessageTimeoutW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp,
         uint flags, uint timeout, out IntPtr result);
@@ -50,6 +58,31 @@ public static class PenModeTestInput
     [DllImport("user32", SetLastError = true)]
     private static extern bool InjectSyntheticPointerInput(IntPtr device, ref PenPacket packet, uint count);
     [DllImport("user32")] private static extern void DestroySyntheticPointerDevice(IntPtr device);
+
+    public static IntPtr FindMainWindow(int processId)
+    {
+        IntPtr found = IntPtr.Zero;
+        var cls = new System.Text.StringBuilder(128);
+        EnumWindows((hwnd, _) =>
+        {
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid != (uint)processId || GetWindow(hwnd, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
+            cls.Clear();
+            GetClassNameW(hwnd, cls, cls.Capacity);
+            if (cls.ToString() == "WinUIDesktopWin32WindowClass")
+            {
+                found = hwnd;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static void RequestClose(IntPtr window)
+    {
+        if (window != IntPtr.Zero) PostMessageW(window, 0x0010 /* WM_CLOSE */, UIntPtr.Zero, IntPtr.Zero);
+    }
 
     public static IntPtr FindNativeSurface(IntPtr owner, string title = "InkStone Pen Surface")
     {
@@ -108,10 +141,36 @@ public static class PenModeTestInput
 
     public static void Stroke(IntPtr owner, int x, int y, int dx = 32, int dy = 0, ushort interruptKey = 0)
     {
+        InjectPenSequence(owner, x, y, dx, dy, penFlags: 0u, interruptKey: interruptKey, holdAlt: false, releaseAltEarly: false);
+    }
+
+    public static void EraserStroke(IntPtr owner, int x, int y, int dx = 32, int dy = 0)
+    {
+        // PEN_FLAG_INVERTED (0x2) | PEN_FLAG_ERASER (0x4)
+        InjectPenSequence(owner, x, y, dx, dy, penFlags: 0x6u, interruptKey: 0, holdAlt: false, releaseAltEarly: false);
+    }
+
+    public static void BarrelResizeDrag(IntPtr owner, int x, int y, int dx, int dy = 0, bool releaseAltEarly = false, ushort interruptKey = 0)
+    {
+        // PEN_FLAG_BARREL (0x1) while holding Left Alt (VK_LMENU 0xA4, scan 0x38) -> Alt + 右键拖动
+        InjectPenSequence(owner, x, y, dx, dy, penFlags: 0x1u, interruptKey: interruptKey, holdAlt: true, releaseAltEarly: releaseAltEarly);
+    }
+
+    private static void InjectPenSequence(IntPtr owner, int x, int y, int dx, int dy, uint penFlags, ushort interruptKey, bool holdAlt, bool releaseAltEarly)
+    {
         var device = CreateSyntheticPointerDevice(3 /* PT_PEN */, 1, 3 /* no feedback */);
         if (device == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateSyntheticPointerDevice failed");
+        bool altPressed = false;
         try
         {
+            if (holdAlt)
+            {
+                if (GetForegroundWindow() != owner) throw new InvalidOperationException("The test window must be in the foreground.");
+                Send(new MouseOrKeyInput { Type = 1, VirtualKey = 0xA4 /* VK_LMENU */, ScanCode = 0x38 });
+                altPressed = true;
+                Thread.Sleep(40);
+            }
+
             // Direct contact without a preceding hover. Keep all samples on the test window.
             for (int i = 0; i <= 9; i++)
             {
@@ -121,16 +180,32 @@ public static class PenModeTestInput
                 if (GetForegroundWindow() != owner || GetAncestor(hit, 3 /* GA_ROOTOWNER */) != GetAncestor(owner, 3))
                     throw new InvalidOperationException("The test canvas must be visible and in the foreground.");
                 var packet = new PenPacket {
-                    Type = 3, PointerType = 3, Id = 1, X = px, Y = py, PenMask = 1,
+                    Type = 3, PointerType = 3, Id = 1, X = px, Y = py,
+                    PenFlags = i == 9 ? 0u : penFlags,
+                    PenMask = 1,
                     Flags = i == 0 ? 0x10016u : i == 9 ? 0x40000u : 0x20016u,
                     Pressure = i == 9 ? 0u : 800u
                 };
                 if (!InjectSyntheticPointerInput(device, ref packet, 1))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), $"InjectSyntheticPointerInput failed at sample {i}");
                 Thread.Sleep(15);
-                if (i == 3 && interruptKey != 0) PressKey(owner, interruptKey);
+
+                if (i == 2 && altPressed && releaseAltEarly)
+                {
+                    Send(new MouseOrKeyInput { Type = 1, VirtualKey = 0xA4 /* VK_LMENU */, ScanCode = 0x38, KeyFlags = 2 });
+                    altPressed = false;
+                    Thread.Sleep(25);
+                }
+                if (i == 4 && interruptKey != 0) PressKey(owner, interruptKey);
             }
         }
-        finally { DestroySyntheticPointerDevice(device); }
+        finally
+        {
+            if (altPressed)
+            {
+                try { Send(new MouseOrKeyInput { Type = 1, VirtualKey = 0xA4 /* VK_LMENU */, ScanCode = 0x38, KeyFlags = 2 }); } catch { }
+            }
+            DestroySyntheticPointerDevice(device);
+        }
     }
 }

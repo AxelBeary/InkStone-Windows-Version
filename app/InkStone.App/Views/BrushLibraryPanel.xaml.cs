@@ -4,6 +4,7 @@ using System.Linq;
 using InkStone.App.Controls;
 using InkStone.App.Models;
 using InkStone.App.Native;
+using InkStone.App.Shortcuts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -33,6 +34,7 @@ public sealed partial class BrushLibraryPanel : UserControl
     private readonly Dictionary<string, PresetRow> _visibleRows = new(StringComparer.Ordinal);
     private StudioViewModel? _viewModel;
     private string? _selectedPresetId;
+    private bool _isEraserMode;
     private bool _syncQueued;
     private bool _searchExpanded;
 
@@ -54,11 +56,17 @@ public sealed partial class BrushLibraryPanel : UserControl
             if (_viewModel != null)
             {
                 _viewModel.StateSynced -= OnViewModelStateSynced;
+                _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
             }
             _viewModel = value;
             if (IsLoaded)
             {
-                if (_viewModel != null) _viewModel.StateSynced += OnViewModelStateSynced;
+                if (_viewModel != null)
+                {
+                    _viewModel.StateSynced += OnViewModelStateSynced;
+                    _viewModel.ShortcutsDisplayChanged += OnShortcutsDisplayChanged;
+                }
+                UpdateShortcutTooltips();
                 RebuildList();
             }
         }
@@ -70,7 +78,10 @@ public sealed partial class BrushLibraryPanel : UserControl
         {
             _viewModel.StateSynced -= OnViewModelStateSynced;
             _viewModel.StateSynced += OnViewModelStateSynced;
+            _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
+            _viewModel.ShortcutsDisplayChanged += OnShortcutsDisplayChanged;
         }
+        UpdateShortcutTooltips();
         RebuildList();
     }
 
@@ -79,7 +90,24 @@ public sealed partial class BrushLibraryPanel : UserControl
         if (_viewModel != null)
         {
             _viewModel.StateSynced -= OnViewModelStateSynced;
+            _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
         }
+    }
+
+    private void OnShortcutsDisplayChanged()
+    {
+        if (!IsLoaded) return;
+        DispatcherQueue.TryEnqueue(UpdateShortcutTooltips);
+    }
+
+    private void UpdateShortcutTooltips()
+    {
+        ToolTipService.SetToolTip(
+            SyncEraserButton,
+            ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, "将橡皮擦同步为当前画笔", ShortcutAction.EraserSyncToCurrentBrush));
+        ToolTipService.SetToolTip(
+            SearchOpenButton,
+            ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, "搜索笔刷", ShortcutAction.EditSearch));
     }
 
     private void OnViewModelStateSynced()
@@ -90,11 +118,12 @@ public sealed partial class BrushLibraryPanel : UserControl
             _syncQueued = false;
             if (!IsLoaded || _viewModel == null) return;
 
+            bool isEraser = _viewModel.ActiveTool == InkTool.Eraser;
             if (_catalogRevision != _viewModel.BrushCatalogRevision)
             {
                 RebuildList();
             }
-            else if (_selectedPresetId != _viewModel.SelectedPresetId)
+            else if (_selectedPresetId != _viewModel.ActivePresetId || _isEraserMode != isEraser)
             {
                 UpdateSelection();
             }
@@ -108,17 +137,30 @@ public sealed partial class BrushLibraryPanel : UserControl
         {
             SetRowSelected(oldRow, false);
         }
-        _selectedPresetId = _viewModel.SelectedPresetId;
+        _selectedPresetId = _viewModel.ActivePresetId;
         if (_visibleRows.TryGetValue(_selectedPresetId, out var newRow))
         {
             SetRowSelected(newRow, true);
         }
+
+        _isEraserMode = _viewModel.ActiveTool == InkTool.Eraser;
+        EraserContextBanner.Visibility = _isEraserMode ? Visibility.Visible : Visibility.Collapsed;
+        MenuResetItem.Text = _isEraserMode ? "重置当前橡皮参数" : "重置当前笔刷参数";
+        ToolTipService.SetToolTip(
+            SavePresetButton,
+            _isEraserMode ? "将当前橡皮擦参数保存为新笔刷" : "保存当前画笔及其参数");
 
         Visibility manageCustom = _viewModel.SelectedPreset is { IsFactory: false } ? Visibility.Visible : Visibility.Collapsed;
         MenuCustomSep.Visibility = manageCustom;
         MenuRenameItem.Visibility = manageCustom;
         MenuDeleteItem.Visibility = manageCustom;
         MenuMoveItem.Visibility = manageCustom;
+    }
+
+    private void OnSyncEraserClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.SyncEraserToCurrentBrush();
+        _viewModel?.RequestFocusCanvas();
     }
 
     private void SetRowSelected(PresetRow row, bool selected)
@@ -285,7 +327,7 @@ public sealed partial class BrushLibraryPanel : UserControl
 
     private Button CreatePresetRow(BrushPresetModel preset)
     {
-        bool isSelected = _viewModel?.SelectedPresetId == preset.Id;
+        bool isSelected = _viewModel?.ActivePresetId == preset.Id;
 
         var rowGrid = new Grid { ColumnSpacing = 6, Height = 32 };
         rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -351,7 +393,11 @@ public sealed partial class BrushLibraryPanel : UserControl
         {
             RevealFolder(preset);
             _viewModel?.SelectBrushPreset(preset.Id);
-            if (!_searchExpanded) return;
+            if (!_searchExpanded)
+            {
+                _viewModel?.RequestFocusCanvas();
+                return;
+            }
             DismissSearch();
             int index = _rows.FindIndex(row => row.Preset?.Id == preset.Id);
             if (index < 0) return;
@@ -359,6 +405,7 @@ public sealed partial class BrushLibraryPanel : UserControl
             // A virtualized item needs measured bounds before it can be scrolled into view.
             item.UpdateLayout();
             item.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.5, AnimationDesired = false });
+            _viewModel?.RequestFocusCanvas();
         };
 
         if (!preset.IsFactory)

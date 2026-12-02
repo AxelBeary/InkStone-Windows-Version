@@ -592,6 +592,63 @@ impl<G: GpuBackend> Engine<G> {
         self.edit_pixels_with_coverage(Some(color), Some(&coverage), "油漆桶填充")
     }
 
+    /// Transparent-foreground bucket erase (Method A):
+    /// - Early Alpha Lock guard BEFORE any GPU readback (queues `"图层已锁定透明像素"`).
+    /// - When editing a layer mask, fills the bucket coverage with `#000000` (undo: `"油漆桶擦除蒙版"`).
+    /// - On normal paint layers, clears pixels via `editSelection(mode=0)` skipping empty tiles
+    ///   (undo: `"油漆桶擦除"`).
+    pub fn bucket_clear(
+        &mut self,
+        doc_x: f32,
+        doc_y: f32,
+        options: WandOptions,
+    ) -> InkResult<bool> {
+        self.end_stroke()?;
+        if self.floating.is_some() {
+            self.apply_transform()?;
+        }
+        let id = self.doc.active;
+        let Some(layer) = self.doc.layers.get(&id) else {
+            return Ok(false);
+        };
+        if !self.doc.is_visible(id) {
+            return Ok(false);
+        }
+        if !self.doc.editing_mask() {
+            if layer.info.kind != LayerKind::Paint {
+                return Ok(false);
+            }
+            if layer.info.alpha_lock {
+                self.push_message("图层已锁定透明像素");
+                return Ok(false);
+            }
+        }
+        let ix = doc_x.floor() as i32;
+        let iy = doc_y.floor() as i32;
+        if ix < 0 || iy < 0 || ix >= self.doc.width || iy >= self.doc.height {
+            return Ok(false);
+        }
+        let source = self.wand_source_pixels(options.sample_all_layers)?;
+        let mut bytes = wand_select(&source, self.doc.width, self.doc.height, ix, iy, options);
+        if let Some(sel) = &self.mask {
+            let sel_bytes = sel.bytes();
+            for (b, s) in bytes.iter_mut().zip(sel_bytes.iter()) {
+                *b = ((*b as u32 * *s as u32 + 127) / 255) as u8;
+            }
+        }
+        let coverage = PixelMask::new(
+            &bytes,
+            self.doc.width,
+            self.doc.height,
+            self.gpu.as_ref(),
+            None,
+            0,
+        )?;
+        let rev_before = self.doc.revision;
+        self.edit_pixels_with_coverage(None, Some(&coverage), "油漆桶擦除")?;
+        Ok(self.doc.revision != rev_before)
+    }
+
     fn edit_pixels_with_coverage(
         &mut self,
         color: Option<InkColor>,

@@ -238,7 +238,7 @@ impl<T: Clone> WillowStroke<T> {
         let paint_flags = PaintGpu::flags(
             alpha_locked,
             mode == WillowMode::Erase && !on_mask,
-            pigment && !on_mask,
+            pigment && !on_mask && mode != WillowMode::Erase,
         );
         let limits = match selection_bounds {
             Some(sb) => doc_bounds.intersection(sb),

@@ -18,6 +18,7 @@ namespace InkStone.App.Controls;
 public sealed partial class GradientRampControl : UserControl
 {
     private readonly List<GradientStopModel> _stops = [];
+    private readonly WindowThemeChangeListener _themeListener = new();
     private bool _reversed;
     private int _selectedIndex;
     private int _draggingIndex = -1;
@@ -26,7 +27,23 @@ public sealed partial class GradientRampControl : UserControl
     public GradientRampControl()
     {
         InitializeComponent();
+        ActualThemeChanged += OnThemeOrContrastChanged;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        _themeListener.Attach(this, () => DispatcherQueue.TryEnqueue(RenderRampBitmap));
+        RenderRampBitmap();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _themeListener.Detach();
+    }
+
+    private void OnThemeOrContrastChanged(FrameworkElement sender, object args) => RenderRampBitmap();
 
     public event Action<int>? SelectedStopChanged;
     public event Action<int, float>? StopPositionChanged;
@@ -70,6 +87,9 @@ public sealed partial class GradientRampControl : UserControl
 
         byte[] pixels = new byte[w * h * 4];
         const int cell = 6;
+        var (lightBg, darkBg) = CheckerboardBrushFactory.GetColors(this);
+        float lightR = lightBg.R / 255f, lightG = lightBg.G / 255f, lightB = lightBg.B / 255f;
+        float darkR = darkBg.R / 255f, darkG = darkBg.G / 255f, darkB = darkBg.B / 255f;
 
         for (int x = 0; x < w; x++)
         {
@@ -78,11 +98,13 @@ public sealed partial class GradientRampControl : UserControl
             for (int y = 0; y < h; y++)
             {
                 bool even = ((x / cell) + (y / cell)) % 2 == 0;
-                float bg = even ? 1.0f : 0.78f;
+                float bgR = even ? lightR : darkR;
+                float bgG = even ? lightG : darkG;
+                float bgB = even ? lightB : darkB;
                 float a = Math.Clamp(c.A, 0f, 1f);
-                float r = c.R * a + bg * (1f - a);
-                float g = c.G * a + bg * (1f - a);
-                float b = c.B * a + bg * (1f - a);
+                float r = c.R * a + bgR * (1f - a);
+                float g = c.G * a + bgG * (1f - a);
+                float b = c.B * a + bgB * (1f - a);
                 int idx = (y * w + x) * 4;
                 pixels[idx + 0] = (byte)Math.Clamp((int)MathF.Round(b * 255f), 0, 255);
                 pixels[idx + 1] = (byte)Math.Clamp((int)MathF.Round(g * 255f), 0, 255);
@@ -98,29 +120,8 @@ public sealed partial class GradientRampControl : UserControl
         _rampBitmap.Invalidate();
     }
 
-    private RgbColor SampleStopColor(float position)
-    {
-        if (_stops.Count == 0) return new RgbColor(0, 0, 0, 1);
-        float t = _reversed ? 1f - position : position;
-        if (t <= _stops[0].Position) return _stops[0].Color with { A = _stops[0].Opacity };
-        var last = _stops[^1];
-        if (t >= last.Position) return last.Color with { A = last.Opacity };
-        for (int i = 1; i < _stops.Count; i++)
-        {
-            if (_stops[i].Position >= t)
-            {
-                var lo = _stops[i - 1];
-                var hi = _stops[i];
-                float f = Math.Clamp((t - lo.Position) / MathF.Max(1e-5f, hi.Position - lo.Position), 0f, 1f);
-                return new RgbColor(
-                    lo.Color.R * (1f - f) + hi.Color.R * f,
-                    lo.Color.G * (1f - f) + hi.Color.G * f,
-                    lo.Color.B * (1f - f) + hi.Color.B * f,
-                    lo.Opacity * (1f - f) + hi.Opacity * f);
-            }
-        }
-        return last.Color with { A = last.Opacity };
-    }
+    private RgbColor SampleStopColor(float position) =>
+        GradientStopRules.SampleColor(_stops, _reversed, position, new RgbColor(0, 0, 0, 1));
 
     private void RenderStopMarkers()
     {

@@ -11,6 +11,7 @@ use inkstone_gpu::LiquifyParams;
 pub enum GpuFormat {
     Rgba8Unorm,
     R16Float,
+    R32Float,
     Rgba16Float,
     R8Unorm,
     Rg32Float,
@@ -20,7 +21,7 @@ pub enum GpuFormat {
 impl GpuFormat {
     pub const fn bytes_per_pixel(self) -> usize {
         match self {
-            Self::Rgba8Unorm => 4,
+            Self::Rgba8Unorm | Self::R32Float => 4,
             Self::R16Float => 2,
             Self::Rgba16Float | Self::Rg32Float => 8,
             Self::R8Unorm => 1,
@@ -71,6 +72,12 @@ pub trait GpuBackend: Send + Sync + 'static {
 
     fn alloc_tile(&self) -> InkResult<Self::Texture> {
         self.alloc_texture(256, 256, GpuFormat::Rgba8Unorm, false)
+    }
+
+    /// Optimal single-channel floating-point coverage format (`R16Float` when hardware
+    /// supports `R16_FLOAT` Typed UAV Load, else `R32Float`).
+    fn coverage_format(&self) -> GpuFormat {
+        GpuFormat::R16Float
     }
 
     fn texture_id(&self, tex: &Self::Texture) -> u64;
@@ -143,10 +150,45 @@ pub trait GpuBackend: Send + Sync + 'static {
         Ok(buf)
     }
 
+    /// Reads back multiple `256×256` RGBA8 tiles in chunked GPU batches (one fence per chunk)
+    /// when backed by D3D12. The default implementation falls back to per-tile readback.
+    fn readback_tiles_rgba8(&self, tiles: &[Self::Texture]) -> InkResult<Vec<Vec<u8>>> {
+        let mut out = Vec::with_capacity(tiles.len());
+        for tex in tiles {
+            out.push(self.readback_tile_rgba8(tex)?);
+        }
+        Ok(out)
+    }
+
     fn readback_pixel_rgba8(&self, tex: &Self::Texture, x: u32, y: u32) -> InkResult<[u8; 4]> {
         let mut px = [0u8; 4];
         self.readback_rgba8(tex, x, y, 1, 1, &mut px, 4)?;
         Ok(px)
+    }
+
+    /// Submits `batch` and reads back a single `1x1` RGBA8 pixel in ONE GPU submission and ONE fence wait.
+    fn submit_and_readback_pixel_rgba8(
+        &self,
+        batch: Self::Batch,
+        tex: &Self::Texture,
+        x: u32,
+        y: u32,
+    ) -> InkResult<[u8; 4]> {
+        self.submit_and_wait(batch)?;
+        self.readback_pixel_rgba8(tex, x, y)
+    }
+
+    /// Submits `batch` and reads back two `1x1` RGBA8 pixels in ONE GPU submission and ONE fence wait.
+    fn submit_and_readback_two_pixels_rgba8(
+        &self,
+        batch: Self::Batch,
+        first: (&Self::Texture, u32, u32),
+        second: (&Self::Texture, u32, u32),
+    ) -> InkResult<([u8; 4], [u8; 4])> {
+        self.submit_and_wait(batch)?;
+        let a = self.readback_pixel_rgba8(first.0, first.1, first.2)?;
+        let b = self.readback_pixel_rgba8(second.0, second.1, second.2)?;
+        Ok((a, b))
     }
 
     // Blit & fill

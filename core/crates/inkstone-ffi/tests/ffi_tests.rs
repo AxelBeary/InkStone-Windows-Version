@@ -515,3 +515,363 @@ fn ffi_library_stacks_presets_and_workspace_persistence() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ffi_v1_2_0_abi_v4_eraser_eyedropper_bucket_clear_gradient_visibility() {
+    assert_eq!(inkstone_abi_version(), 4);
+    unsafe {
+        let eng = inkstone_engine_create(512, 256, 144, 0, INK_TRUE);
+        assert!(!eng.is_null());
+
+        // Verify GpuInfo JSON exposes coverageFormat
+        let mut info_ptr = ptr::null_mut();
+        assert_eq!(inkstone_engine_get_gpu_info(eng, &mut info_ptr), INK_OK);
+        let gpu_json = take_c_string(info_ptr);
+        assert!(
+            gpu_json.contains("\"coverageFormat\":\"R16_FLOAT\"")
+                || gpu_json.contains("\"coverageFormat\":\"R32_FLOAT\""),
+            "Missing coverageFormat in GPU JSON: {gpu_json}"
+        );
+
+        // Fill base paint layer red, add top paint layer blue at 50% Multiply
+        let mut info = InkDocumentInfo::default();
+        assert_eq!(inkstone_doc_get_info(eng, &mut info), INK_OK);
+        let base_id = info.active_layer_id;
+        assert_eq!(
+            inkstone_pixels_fill(eng, InkColorC { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }),
+            INK_OK
+        );
+
+        let mut top_id = InkUuid::ZERO;
+        assert_eq!(inkstone_layer_add(eng, 0, &mut top_id), INK_OK);
+        assert_eq!(
+            inkstone_pixels_fill(eng, InkColorC { r: 0.0, g: 0.0, b: 1.0, a: 1.0 }),
+            INK_OK
+        );
+        assert_eq!(inkstone_layer_set_opacity(eng, top_id, 0.5, INK_TRUE), INK_OK);
+        assert_eq!(inkstone_layer_set_blend(eng, top_id, 1), INK_OK); // Multiply
+
+        // inkstone_color_sample_ex: CurrentLayer returns unblended pure blue, AllLayers returns blended
+        let mut cur_col = InkColorC::default();
+        let mut cur_found = INK_FALSE;
+        assert_eq!(
+            inkstone_color_sample_ex(
+                eng,
+                48.0,
+                48.0,
+                INK_SAMPLE_CURRENT_LAYER,
+                INK_FALSE,
+                &mut cur_col,
+                &mut cur_found
+            ),
+            INK_OK
+        );
+        assert_eq!(cur_found, INK_TRUE);
+        assert!(cur_col.r < 0.02 && cur_col.g < 0.02 && cur_col.b > 0.98);
+
+        let mut all_col = InkColorC::default();
+        let mut all_found = INK_FALSE;
+        assert_eq!(
+            inkstone_color_sample_ex(
+                eng,
+                48.0,
+                48.0,
+                INK_SAMPLE_ALL_LAYERS,
+                INK_FALSE,
+                &mut all_col,
+                &mut all_found
+            ),
+            INK_OK
+        );
+        assert_eq!(all_found, INK_TRUE);
+        assert!(all_col.r > 0.2 || all_col.b < 0.9);
+
+        // inkstone_doc_is_layer_visible: ancestor group visibility
+        let mut grp_id = InkUuid::ZERO;
+        assert_eq!(inkstone_layer_add(eng, 1, &mut grp_id), INK_OK); // Group
+        let mut child_id = InkUuid::ZERO;
+        assert_eq!(inkstone_layer_add(eng, 0, &mut child_id), INK_OK); // Paint child inside group
+        let mut vis = INK_FALSE;
+        assert_eq!(inkstone_doc_is_layer_visible(eng, child_id, &mut vis), INK_OK);
+        assert_eq!(vis, INK_TRUE);
+        assert_eq!(inkstone_layer_set_visible(eng, grp_id, INK_FALSE), INK_OK);
+        assert_eq!(inkstone_doc_is_layer_visible(eng, child_id, &mut vis), INK_OK);
+        assert_eq!(vis, INK_FALSE);
+        assert_eq!(inkstone_layer_set_active(eng, top_id, INK_FALSE), INK_OK);
+
+        // inkstone_stroke_begin_ex FIX-1: NULL settings uses engine.settings verbatim (no legacy eraser clobber)
+        // AND non-NULL override does NOT mutate engine.settings!
+        let mut brush_cfg = InkBrushSettings::default();
+        assert_eq!(inkstone_brush_get_settings(eng, &mut brush_cfg), INK_OK);
+        brush_cfg.brush = 3; // Bristle
+        brush_cfg.size = 44.0;
+        brush_cfg.profile.tip_shape = 2; // Bristle
+        assert_eq!(inkstone_brush_set_settings(eng, &brush_cfg), INK_OK);
+
+        // Method A: Tool::Brush + erasing=1
+        assert_eq!(inkstone_stroke_begin_ex(eng, 0, ptr::null(), INK_TRUE, 99), INK_OK);
+        let s0 = InkPenSample { x: 64.0, y: 64.0, pressure: 1.0, timestamp: 0.0, ..Default::default() };
+        assert_eq!(inkstone_stroke_push_samples(eng, &s0, 1), INK_OK);
+        assert_eq!(inkstone_stroke_end(eng), INK_OK);
+        let mut undo_lbl = ptr::null_mut();
+        let mut redo_lbl = ptr::null_mut();
+        assert_eq!(inkstone_history_get_labels(eng, &mut undo_lbl, &mut redo_lbl), INK_OK);
+        assert_eq!(take_c_string(undo_lbl), "透明色擦除");
+        assert!(redo_lbl.is_null());
+
+        // Pen-tail eraser override: passes non-NULL hard-round settings, MUST NOT mutate engine.settings!
+        let mut tail_cfg = brush_cfg;
+        tail_cfg.brush = 0; // Hard
+        tail_cfg.size = 77.0;
+        tail_cfg.profile.tip_shape = 0;
+        assert_eq!(inkstone_stroke_begin_ex(eng, 2, &tail_cfg, INK_TRUE, 100), INK_OK);
+        let s1 = InkPenSample { x: 140.0, y: 64.0, pressure: 1.0, timestamp: 0.0, ..Default::default() };
+        assert_eq!(inkstone_stroke_push_samples(eng, &s1, 1), INK_OK);
+        assert_eq!(inkstone_stroke_end(eng), INK_OK);
+        let mut after_cfg = InkBrushSettings::default();
+        assert_eq!(inkstone_brush_get_settings(eng, &mut after_cfg), INK_OK);
+        assert_eq!(after_cfg.brush, 3, "Pen-tail settings override must not clobber engine.settings");
+        assert!((after_cfg.size - 44.0).abs() < 0.01);
+
+        // Alpha Lock + inkstone_bucket_clear + inkstone_stroke_begin_ex
+        assert_eq!(inkstone_layer_toggle_alpha_lock(eng, top_id), INK_OK);
+        assert_eq!(
+            inkstone_stroke_begin_ex(eng, 0, ptr::null(), INK_TRUE, 101),
+            INK_ERR_INVALID_STATE
+        );
+        let mut note = ptr::null_mut();
+        assert_eq!(inkstone_engine_take_notification(eng, &mut note), INK_OK);
+        assert_eq!(take_c_string(note), "图层已锁定透明像素");
+
+        let mut applied = INK_TRUE;
+        let opts = InkWandOptions {
+            tolerance: 24,
+            contiguous: INK_TRUE,
+            sample_all_layers: INK_FALSE,
+            anti_alias: INK_TRUE,
+            feather: 0.0,
+            expand: 0,
+            _pad: [0; 1],
+        };
+        assert_eq!(inkstone_bucket_clear(eng, 200.0, 200.0, &opts, &mut applied), INK_OK);
+        assert_eq!(applied, INK_FALSE);
+        assert_eq!(inkstone_engine_take_notification(eng, &mut note), INK_OK);
+        assert_eq!(take_c_string(note), "图层已锁定透明像素");
+
+        // Unlock and clear with bucket_clear -> applied == 1, pixel becomes transparent on CurrentLayer
+        assert_eq!(inkstone_layer_toggle_alpha_lock(eng, top_id), INK_OK);
+        assert_eq!(inkstone_bucket_clear(eng, 200.0, 200.0, &opts, &mut applied), INK_OK);
+        assert_eq!(applied, INK_TRUE);
+        assert_eq!(
+            inkstone_color_sample_ex(
+                eng,
+                200.0,
+                200.0,
+                INK_SAMPLE_CURRENT_LAYER,
+                INK_FALSE,
+                &mut cur_col,
+                &mut cur_found
+            ),
+            INK_OK
+        );
+        assert_eq!(cur_found, INK_FALSE);
+
+        // inkstone_gradient_apply_ex: dual-transparent -> safe no-op (out_applied == 0)
+        let dual_transparent = [
+            InkGradientStop { position: 0.0, color: InkColorC { r: 1.0, g: 0.0, b: 0.0, a: 0.0 } },
+            InkGradientStop { position: 1.0, color: InkColorC { r: 0.0, g: 0.0, b: 1.0, a: 0.0 } },
+        ];
+        let mut grad_applied = INK_TRUE;
+        assert_eq!(
+            inkstone_gradient_apply_ex(
+                eng,
+                dual_transparent.as_ptr(),
+                2,
+                INK_FALSE,
+                0,
+                InkPoint { x: 0.0, y: 0.0 },
+                InkPoint { x: 256.0, y: 0.0 },
+                1.0,
+                &mut grad_applied
+            ),
+            INK_OK
+        );
+        assert_eq!(grad_applied, INK_FALSE);
+
+        let _ = base_id;
+        inkstone_engine_destroy(eng);
+    }
+}
+
+#[test]
+fn ffi_issues_17_19_cow_off_lock_snapshots_revision_guard_and_concurrent_paint() {
+    use inkstone_core::recovery::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = std::env::temp_dir().join(format!("inkstone_ffi_cow_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib_root = CString::new(dir.to_string_lossy().as_ref()).unwrap();
+    let recovery_path = dir.join("checkpoint.inkstone");
+    let recovery_c = CString::new(recovery_path.to_string_lossy().as_ref()).unwrap();
+
+    unsafe {
+        let lib = inkstone_library_open(lib_root.as_ptr());
+        assert!(!lib.is_null());
+        let eng = inkstone_engine_create(512, 512, 144, 0, INK_TRUE);
+        assert!(!eng.is_null());
+
+        // Null-safe snapshot free
+        inkstone_doc_snapshot_free(ptr::null_mut());
+
+        // Paint red across the whole 512x512 canvas (4 tiles)
+        assert_eq!(
+            inkstone_pixels_fill(eng, InkColorC { r: 0.9, g: 0.1, b: 0.1, a: 1.0 }),
+            INK_OK
+        );
+
+        // Capture a save snapshot and immediately free it without saving -> must not crash or leak
+        let mut discard_snap = ptr::null_mut();
+        let mut discard_rev = 0u64;
+        assert_eq!(
+            inkstone_doc_capture_save_snapshot(eng, &mut discard_snap, &mut discard_rev),
+            INK_OK
+        );
+        assert!(!discard_snap.is_null());
+        assert!(discard_rev > 0);
+        inkstone_doc_snapshot_free(discard_snap);
+
+        // Capture BOTH a recovery snapshot and a library save snapshot at rev1 (red canvas)
+        let mut rec_snap = ptr::null_mut();
+        let mut rec_rev = 0u64;
+        assert_eq!(
+            inkstone_doc_capture_recovery(eng, 0, &mut rec_snap, &mut rec_rev),
+            INK_OK
+        );
+        assert!(!rec_snap.is_null());
+
+        let mut save_snap = ptr::null_mut();
+        let mut save_rev = 0u64;
+        assert_eq!(
+            inkstone_doc_capture_save_snapshot(eng, &mut save_snap, &mut save_rev),
+            INK_OK
+        );
+        assert!(!save_snap.is_null());
+        assert_eq!(save_rev, rec_rev);
+
+        // Run BOTH snapshot writes on background threads CONCURRENTLY while the main thread
+        // paints blue strokes, queries doc info, and renders frames -> zero deadlock, CoW isolation!
+        let rec_snap_addr = rec_snap as usize;
+        let save_snap_addr = save_snap as usize;
+        let lib_addr = lib as usize;
+        let rec_c_bg = recovery_c.clone();
+        let proj_title_bg = CString::new("并发快照测试").unwrap();
+        let saved_proj_id = std::sync::Arc::new(parking_lot::Mutex::new(InkUuid::ZERO));
+        let saved_proj_id_bg = saved_proj_id.clone();
+
+        let rec_thread = std::thread::spawn(move || -> InkStatus {
+            inkstone_doc_write_recovery(rec_snap_addr as *mut InkRecoverySnapshot, rec_c_bg.as_ptr())
+        });
+        let save_thread = std::thread::spawn(move || -> InkStatus {
+            let mut out_id = InkUuid::ZERO;
+            let st = inkstone_library_save_snapshot(
+                lib_addr as *mut InkLibrary,
+                InkUuid::ZERO,
+                proj_title_bg.as_ptr(),
+                save_snap_addr as *mut InkRecoverySnapshot,
+                &mut out_id,
+            );
+            *saved_proj_id_bg.lock() = out_id;
+            st
+        });
+
+        // Main thread concurrently mutates canvas (painting bright blue) & renders frames
+        let mut info_calls = AtomicUsize::new(0);
+        for i in 0..6 {
+            let y = 40.0 + (i as f32) * 70.0;
+            assert_eq!(
+                inkstone_color_set_foreground(eng, InkColorC { r: 0.0, g: 0.2, b: 1.0, a: 1.0 }),
+                INK_OK
+            );
+            assert_eq!(inkstone_stroke_begin(eng, 0, 500 + i as u32), INK_OK);
+            let pts = [
+                InkPenSample { x: 40.0, y, pressure: 1.0, timestamp: 0.0, ..Default::default() },
+                InkPenSample { x: 460.0, y, pressure: 1.0, timestamp: 0.02, ..Default::default() },
+            ];
+            assert_eq!(inkstone_stroke_push_samples(eng, pts.as_ptr(), pts.len()), INK_OK);
+            assert_eq!(inkstone_stroke_end(eng), INK_OK);
+
+            let mut info = InkDocumentInfo::default();
+            assert_eq!(inkstone_doc_get_info(eng, &mut info), INK_OK);
+            assert!(info.revision > save_rev);
+            info_calls.fetch_add(1, Ordering::Relaxed);
+        }
+        assert_eq!(*info_calls.get_mut(), 6);
+
+        assert_eq!(rec_thread.join().unwrap(), INK_OK);
+        assert_eq!(save_thread.join().unwrap(), INK_OK);
+
+        let project_id = *saved_proj_id.lock();
+        assert_ne!(project_id, InkUuid::ZERO);
+
+        // Calling mark_saved_revision with the STALE `save_rev` MUST keep is_dirty == INK_TRUE
+        // because the main thread painted 6 strokes after capture!
+        assert_eq!(inkstone_doc_mark_saved_revision(eng, save_rev), INK_OK);
+        let mut info = InkDocumentInfo::default();
+        assert_eq!(inkstone_doc_get_info(eng, &mut info), INK_OK);
+        assert_eq!(info.is_dirty, INK_TRUE, "Stale save revision must NOT clear dirty flag");
+
+        // Now capture the latest revision, update the existing library project off-lock,
+        // and mark_saved_revision(latest_rev) -> is_dirty becomes INK_FALSE!
+        let mut snap2 = ptr::null_mut();
+        let mut rev2 = 0u64;
+        assert_eq!(inkstone_doc_capture_save_snapshot(eng, &mut snap2, &mut rev2), INK_OK);
+        assert_eq!(
+            inkstone_library_save_snapshot(lib, project_id, ptr::null(), snap2, ptr::null_mut()),
+            INK_OK
+        );
+        assert_eq!(inkstone_doc_mark_saved_revision(eng, rev2), INK_OK);
+        assert_eq!(inkstone_doc_get_info(eng, &mut info), INK_OK);
+        assert_eq!(info.is_dirty, INK_FALSE);
+
+        // Verify thumbnail PNG was generated for the saved library project
+        let mut thumb_ptr = ptr::null_mut();
+        assert_eq!(inkstone_library_get_thumbnail_path(lib, project_id, &mut thumb_ptr), INK_OK);
+        let thumb_path = take_c_string(thumb_ptr);
+        assert!(std::path::Path::new(&thumb_path).exists(), "Cover thumbnail missing: {thumb_path}");
+
+        // Verify CoW isolation: the recovery file written from `rec_snap` MUST contain the
+        // original red canvas (WITHOUT the concurrent blue strokes painted afterwards)!
+        let verifier_eng = inkstone_engine_create(64, 64, 144, 0, INK_FALSE);
+        assert!(!verifier_eng.is_null());
+        assert_eq!(inkstone_doc_open(verifier_eng, recovery_c.as_ptr()), INK_OK);
+        let mut px_col = InkColorC { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+        let mut found = INK_FALSE;
+        assert_eq!(
+            inkstone_color_sample(verifier_eng, 250.0, 40.0, INK_FALSE, &mut px_col, &mut found),
+            INK_OK
+        );
+        assert_eq!(found, INK_TRUE);
+        assert!(
+            px_col.r > 0.8 && px_col.b < 0.2,
+            "CoW recovery snapshot must preserve pre-stroke red pixel, got {px_col:?}"
+        );
+
+        // And opening the updated library project MUST contain the concurrent blue stroke!
+        assert_eq!(inkstone_library_open_project(lib, verifier_eng, project_id), INK_OK);
+        assert_eq!(
+            inkstone_color_sample(verifier_eng, 250.0, 40.0, INK_FALSE, &mut px_col, &mut found),
+            INK_OK
+        );
+        assert_eq!(found, INK_TRUE);
+        assert!(
+            px_col.b > 0.5 && px_col.r < 0.2,
+            "Updated library snapshot must contain concurrent blue stroke, got {px_col:?}"
+        );
+
+        inkstone_engine_destroy(verifier_eng);
+        inkstone_engine_destroy(eng);
+        inkstone_library_destroy(lib);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

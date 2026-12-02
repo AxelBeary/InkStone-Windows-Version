@@ -10,6 +10,7 @@ pub struct Pipelines {
 
     pub fill_tex: ID3D12PipelineState,
     pub fill_rg32f: ID3D12PipelineState,
+    pub fill_r: ID3D12PipelineState,
     pub paint: ID3D12PipelineState,
     pub paint_pingpong: ID3D12PipelineState,
     pub paint_willow: ID3D12PipelineState,
@@ -57,6 +58,7 @@ impl Pipelines {
         Ok(Self {
             fill_tex: create_compute_pso(device, &compute_root_sig, dxil::FILL_TEX, "fillTex")?,
             fill_rg32f: create_compute_pso(device, &compute_root_sig, dxil::FILL_RG32F, "fillRg32f")?,
+            fill_r: create_compute_pso(device, &compute_root_sig, dxil::FILL_R, "fillR")?,
             paint: create_compute_pso(device, &compute_root_sig, dxil::PAINT, "paint")?,
             paint_pingpong: create_compute_pso(device, &compute_root_sig, dxil::PAINT_PINGPONG, "paint_pingpong")?,
             paint_willow: create_compute_pso(device, &compute_root_sig, dxil::PAINT_WILLOW, "paintWillow")?,

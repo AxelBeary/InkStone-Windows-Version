@@ -1,0 +1,817 @@
+{
+  "schemaVersion": "1.2.0",
+  "generatedFrom": "InkStone macOS v1.2.0 (Build 8, commits 38e230f + 3b2c98b)",
+  "specRef": "../specs/01-eraser-transparent-eyedropper.md",
+  "description": "Deterministic cross-platform test vectors for InkStone v1.2.0 Transparent Color 3-state machine, Layer Mask color-context isolation, Alpha Lock enforcement, Halo-free Gradients, Legacy EraserSettings migration, and Eyedropper sampleCurrentLayer matrix.",
+  "defaults": {
+    "foreground": "#364D56",
+    "background": "#FFFFFF",
+    "transparentSlot": "none",
+    "swappedFromTransparentBG": false,
+    "maskColors": {
+      "foreground": "#000000",
+      "background": "#FFFFFF",
+      "transparentSlot": "none",
+      "swappedFromTransparentBG": false
+    },
+    "eyedropperSampleSource": "allLayers",
+    "defaultBrushPresetId": "nineteen",
+    "defaultEraserPresetId": "hard-round",
+    "defaultEraserRecipe": {
+      "brush": "hard",
+      "tipShape": "round",
+      "size": 52.0,
+      "opacity": 1.0,
+      "hardness": 1.0,
+      "roundness": 1.0,
+      "angle": 0.0,
+      "followDirection": false,
+      "spacing": 0.1,
+      "flow": 0.94,
+      "pressureSizeEnabled": true,
+      "sizePressureMin": 0.16,
+      "sizePressureCurve": 0.68,
+      "pressureOpacityEnabled": false,
+      "pressureFlowEnabled": false,
+      "flowPressureMin": 1.0,
+      "flowPressureCurve": 1.0,
+      "tiltEnabled": false,
+      "smoothing": 0.0,
+      "predictionMs": 0
+    }
+  },
+  "stateMachineTransitions": [
+    {
+      "id": "c_none_to_foreground",
+      "action": "C",
+      "method": "toggleTransparentInk",
+      "shortcutAction": "colorToggleTransparent",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "foreground", "swappedFromTransparentBG": false },
+      "ui": {
+        "isTransparentForeground": true,
+        "isTransparentBackground": false,
+        "hexDisplay": "透明",
+        "wheelDimmed": true,
+        "addSwatchEnabled": false,
+        "brushBottomEraseChecked": true,
+        "brushBottomPigmentEnabled": false,
+        "brushCursorDashed": true
+      },
+      "toast": "透明色 · 画笔擦除模式"
+    },
+    {
+      "id": "c_direct_foreground_to_none",
+      "action": "C",
+      "method": "toggleTransparentInk",
+      "shortcutAction": "colorToggleTransparent",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "foreground", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false },
+      "ui": {
+        "isTransparentForeground": false,
+        "isTransparentBackground": false,
+        "hexDisplay": "#DD2233",
+        "wheelDimmed": false,
+        "addSwatchEnabled": true,
+        "brushBottomEraseChecked": false,
+        "brushBottomPigmentEnabled": true,
+        "brushCursorDashed": false
+      },
+      "toast": "恢复绘制颜色"
+    },
+    {
+      "id": "c_background_to_swapped_foreground",
+      "action": "C",
+      "method": "toggleTransparentInk",
+      "shortcutAction": "colorToggleTransparent",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true },
+      "notes": "When BG is transparent, C swaps FG/BG so the drawing color moves safely to BG while FG becomes transparent.",
+      "toast": "透明色 · 画笔擦除模式"
+    },
+    {
+      "id": "c_swapped_foreground_restores_background",
+      "action": "C",
+      "method": "toggleTransparentInk",
+      "shortcutAction": "colorToggleTransparent",
+      "before": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "notes": "Pressing C again swaps FG/BG back so the original drawing color returns to FG and BG stays transparent.",
+      "toast": "恢复绘制颜色"
+    },
+    {
+      "id": "x_none_swaps_rgb_only",
+      "action": "X",
+      "method": "swapColors",
+      "shortcutAction": "colorSwap",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "none", "swappedFromTransparentBG": false },
+      "toast": null
+    },
+    {
+      "id": "x_background_to_swapped_foreground",
+      "action": "X",
+      "method": "swapColors",
+      "shortcutAction": "colorSwap",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true },
+      "toast": null
+    },
+    {
+      "id": "x_swapped_foreground_to_background",
+      "action": "X",
+      "method": "swapColors",
+      "shortcutAction": "colorSwap",
+      "before": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "toast": null
+    },
+    {
+      "id": "x_direct_foreground_moves_transparent_to_background",
+      "action": "X",
+      "method": "swapColors",
+      "shortcutAction": "colorSwap",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "foreground", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "toast": null
+    },
+    {
+      "id": "d_resets_from_swapped_foreground",
+      "action": "D",
+      "method": "resetDefaultColors",
+      "shortcutAction": "colorResetDefault",
+      "before": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true, "editingMask": false },
+      "after": { "fg": "#000000", "bg": "#FFFFFF", "transparentSlot": "none", "swappedFromTransparentBG": false },
+      "recordsHistoryColor": "#000000",
+      "toast": null
+    },
+    {
+      "id": "d_resets_from_background_transparent",
+      "action": "D",
+      "method": "resetDefaultColors",
+      "shortcutAction": "colorResetDefault",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#000000", "bg": "#FFFFFF", "transparentSlot": "none", "swappedFromTransparentBG": false },
+      "recordsHistoryColor": "#000000",
+      "toast": null
+    },
+    {
+      "id": "set_bg_transparent_true_from_none",
+      "action": "setBgTransparent",
+      "params": { "enabled": true, "swapKeyDisplay": "X" },
+      "method": "setBackgroundTransparent(true)",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "toast": "背景色已设为透明（按 X 切换擦除）"
+    },
+    {
+      "id": "set_bg_transparent_true_from_swapped_foreground",
+      "action": "setBgTransparent",
+      "params": { "enabled": true, "swapKeyDisplay": "'" },
+      "method": "setBackgroundTransparent(true)",
+      "before": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "notes": "Swaps FG/BG back so drawing color returns to FG; toast dynamically uses current swap key.",
+      "toast": "背景色已设为透明（按 ' 切换擦除）"
+    },
+    {
+      "id": "set_bg_transparent_true_from_direct_foreground_unbound_swap",
+      "action": "setBgTransparent",
+      "params": { "enabled": true, "swapKeyDisplay": null },
+      "method": "setBackgroundTransparent(true)",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "foreground", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "notes": "Does NOT swap RGB because swappedFromTransparentBG is false; omits key hint when swap shortcut is unbound.",
+      "toast": "背景色已设为透明"
+    },
+    {
+      "id": "set_bg_transparent_true_noop_when_already_background",
+      "action": "setBgTransparent",
+      "params": { "enabled": true, "swapKeyDisplay": "X" },
+      "method": "setBackgroundTransparent(true)",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "toast": null
+    },
+    {
+      "id": "set_bg_transparent_false_from_background",
+      "action": "setBgTransparent",
+      "params": { "enabled": false },
+      "method": "setBackgroundTransparent(false)",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false },
+      "toast": "背景色已恢复不透明"
+    },
+    {
+      "id": "set_bg_transparent_false_from_swapped_foreground",
+      "action": "setBgTransparent",
+      "params": { "enabled": false },
+      "method": "setBackgroundTransparent(false)",
+      "before": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true, "editingMask": false },
+      "after": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": false },
+      "notes": "Clears swappedFromTransparentBG without exiting foreground transparency and without toast.",
+      "toast": null
+    },
+    {
+      "id": "set_bg_transparent_false_noop_from_none",
+      "action": "setBgTransparent",
+      "params": { "enabled": false },
+      "method": "setBackgroundTransparent(false)",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false },
+      "toast": null
+    },
+    {
+      "id": "pick_color_exits_swapped_foreground_preserving_bg_transparent",
+      "action": "pickColor",
+      "params": { "color": "#11AA44", "remember": true },
+      "method": "setColor",
+      "before": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true, "editingMask": false },
+      "after": { "fg": "#11AA44", "bg": "#DD2233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "recordsHistoryColor": "#11AA44",
+      "notes": "Smart color-pick auto-exit: preserves CSP BG=Transparent workflow."
+    },
+    {
+      "id": "pick_color_exits_direct_foreground_to_none",
+      "action": "pickColor",
+      "params": { "color": "#336699", "remember": true },
+      "method": "setColor",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "foreground", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#336699", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false },
+      "recordsHistoryColor": "#336699"
+    },
+    {
+      "id": "pick_color_keeps_background_transparent",
+      "action": "pickColor",
+      "params": { "color": "#4488CC", "remember": true },
+      "method": "setColor",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#4488CC", "bg": "#112233", "transparentSlot": "background", "swappedFromTransparentBG": false },
+      "recordsHistoryColor": "#4488CC"
+    },
+    {
+      "id": "pick_color_in_mask_converts_rec709_grayscale",
+      "action": "pickColor",
+      "params": { "color": "#FF0000", "remember": true },
+      "method": "setColor",
+      "before": { "fg": "#000000", "bg": "#FFFFFF", "transparentSlot": "none", "swappedFromTransparentBG": false, "editingMask": true },
+      "after": { "fg": "#363636", "bg": "#FFFFFF", "transparentSlot": "none", "swappedFromTransparentBG": false },
+      "recordsHistoryColor": "#363636",
+      "notes": "round(0.2126 * 255) = 54 = 0x36."
+    },
+    {
+      "id": "remember_color_ignored_while_foreground_transparent",
+      "action": "rememberColor",
+      "method": "rememberColor",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "foreground", "swappedFromTransparentBG": false, "editingMask": false, "recent": ["#364D56"] },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "foreground", "swappedFromTransparentBG": false, "recent": ["#364D56"] }
+    },
+    {
+      "id": "willow_fill_exits_swapped_foreground_to_background",
+      "action": "setWillowMode",
+      "params": { "mode": "fill" },
+      "method": "setWillowMode(.fill)",
+      "before": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true, "editingMask": false },
+      "after": { "fg": "#112233", "bg": "#DD2233", "transparentSlot": "background", "swappedFromTransparentBG": false }
+    },
+    {
+      "id": "willow_fill_exits_direct_foreground_to_none",
+      "action": "setWillowMode",
+      "params": { "mode": "fill" },
+      "method": "setWillowMode(.fill)",
+      "before": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "foreground", "swappedFromTransparentBG": false, "editingMask": false },
+      "after": { "fg": "#DD2233", "bg": "#112233", "transparentSlot": "none", "swappedFromTransparentBG": false }
+    }
+  ],
+  "multiStepWorkflows": [
+    {
+      "id": "csp_bg_transparent_workflow",
+      "description": "CSP workflow: set BG transparent -> X to erase -> pick new color (keeps BG transparent) -> X to erase again -> C to resume painting.",
+      "initial": { "fg": "#DD2233", "bg": "#FFFFFF", "transparentSlot": "none", "swappedFromTransparentBG": false, "editingMask": false },
+      "steps": [
+        { "op": "toggleBackgroundTransparent", "expect": { "fg": "#DD2233", "bg": "#FFFFFF", "transparentSlot": "background", "swappedFromTransparentBG": false } },
+        { "op": "X", "expect": { "fg": "#FFFFFF", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true } },
+        { "op": "pickColor", "color": "#11AA44", "expect": { "fg": "#11AA44", "bg": "#DD2233", "transparentSlot": "background", "swappedFromTransparentBG": false } },
+        { "op": "X", "expect": { "fg": "#DD2233", "bg": "#11AA44", "transparentSlot": "foreground", "swappedFromTransparentBG": true } },
+        { "op": "C", "expect": { "fg": "#11AA44", "bg": "#DD2233", "transparentSlot": "background", "swappedFromTransparentBG": false } }
+      ]
+    },
+    {
+      "id": "mask_enter_edit_persist_exit_reenter",
+      "description": "Regression #6 & Trap #7: Entering/exiting Layer Mask isolates 4-tuple state, refreshes bottom bar & dashed cursor immediately, and workspace save preserves paintingColors.",
+      "initial": {
+        "tool": "brush",
+        "pigment": true,
+        "fg": "#DD2233",
+        "bg": "#FFFFFF",
+        "transparentSlot": "none",
+        "swappedFromTransparentBG": false,
+        "editingMask": false
+      },
+      "steps": [
+        {
+          "op": "toggleBackgroundTransparent",
+          "expect": { "transparentSlot": "background", "swappedFromTransparentBG": false, "brushBottomEraseChecked": false, "brushBottomPigmentEnabled": true, "brushCursorDashed": false }
+        },
+        {
+          "op": "X",
+          "expect": { "fg": "#FFFFFF", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true, "brushBottomEraseChecked": true, "brushBottomPigmentEnabled": false, "brushCursorDashed": true }
+        },
+        {
+          "op": "enterMask",
+          "expect": {
+            "editingMask": true,
+            "fg": "#000000",
+            "bg": "#FFFFFF",
+            "transparentSlot": "none",
+            "swappedFromTransparentBG": false,
+            "brushBottomEraseChecked": false,
+            "brushBottomPigmentEnabled": true,
+            "brushBottomPigmentChecked": true,
+            "brushCursorDashed": false,
+            "persistedWorkspaceColors": { "fg": "#FFFFFF", "bg": "#DD2233", "transparentSlot": "foreground", "swappedFromTransparentBG": true }
+          }
+        },
+        {
+          "op": "X",
+          "expect": { "editingMask": true, "fg": "#FFFFFF", "bg": "#000000", "transparentSlot": "none", "swappedFromTransparentBG": false }
+        },
+        {
+          "op": "exitMask",
+          "expect": {
+            "editingMask": false,
+            "fg": "#FFFFFF",
+            "bg": "#DD2233",
+            "transparentSlot": "foreground",
+            "swappedFromTransparentBG": true,
+            "brushBottomEraseChecked": true,
+            "brushBottomPigmentEnabled": false,
+            "brushCursorDashed": true
+          }
+        },
+        {
+          "op": "enterMask",
+          "expect": { "editingMask": true, "fg": "#FFFFFF", "bg": "#000000", "transparentSlot": "none", "swappedFromTransparentBG": false }
+        }
+      ]
+    }
+  ],
+  "alphaLockMatrix": [
+    {
+      "id": "brush_transparent_unlocked",
+      "tool": "brush",
+      "transparentForeground": true,
+      "alphaLock": false,
+      "editingMask": false,
+      "allowed": true,
+      "toast": null,
+      "gpuFlags": { "alphaLocked": false, "erasing": true, "pigment": false },
+      "skipsEmptyTiles": true,
+      "undoLabel": "透明色擦除"
+    },
+    {
+      "id": "brush_transparent_alpha_locked",
+      "tool": "brush",
+      "transparentForeground": true,
+      "alphaLock": true,
+      "editingMask": false,
+      "allowed": false,
+      "toast": "图层已锁定透明像素"
+    },
+    {
+      "id": "brush_opaque_alpha_locked",
+      "tool": "brush",
+      "transparentForeground": false,
+      "alphaLock": true,
+      "editingMask": false,
+      "allowed": true,
+      "toast": null,
+      "gpuFlags": { "alphaLocked": true, "erasing": false, "pigment": "settings.pigment" },
+      "skipsEmptyTiles": true,
+      "undoLabel": "画笔"
+    },
+    {
+      "id": "eraser_unlocked",
+      "tool": "eraser",
+      "transparentForeground": false,
+      "alphaLock": false,
+      "editingMask": false,
+      "allowed": true,
+      "toast": null,
+      "gpuFlags": { "alphaLocked": false, "erasing": true, "pigment": false },
+      "skipsEmptyTiles": true,
+      "undoLabel": "橡皮擦"
+    },
+    {
+      "id": "eraser_alpha_locked",
+      "tool": "eraser",
+      "transparentForeground": false,
+      "alphaLock": true,
+      "editingMask": false,
+      "allowed": false,
+      "toast": "图层已锁定透明像素"
+    },
+    {
+      "id": "willow_erase_alpha_locked",
+      "tool": "willow",
+      "willowEffectiveMode": "erase",
+      "alphaLock": true,
+      "editingMask": false,
+      "allowed": false,
+      "toast": "图层已锁定透明像素"
+    },
+    {
+      "id": "willow_fill_alpha_locked",
+      "tool": "willow",
+      "willowEffectiveMode": "fill",
+      "alphaLock": true,
+      "editingMask": false,
+      "allowed": true,
+      "toast": null,
+      "gpuFlags": { "alphaLocked": true, "erasing": false },
+      "undoLabel": "柳叶铺色"
+    },
+    {
+      "id": "bucket_transparent_unlocked",
+      "tool": "bucket",
+      "transparentForeground": true,
+      "alphaLock": false,
+      "editingMask": false,
+      "allowed": true,
+      "engineMethod": "clearBucket",
+      "editSelectionMode": 0,
+      "skipsEmptyTiles": true,
+      "undoLabel": "油漆桶擦除"
+    },
+    {
+      "id": "bucket_transparent_alpha_locked",
+      "tool": "bucket",
+      "transparentForeground": true,
+      "alphaLock": true,
+      "editingMask": false,
+      "allowed": false,
+      "toast": "图层已锁定透明像素"
+    },
+    {
+      "id": "edit_fill_foreground_transparent_alpha_locked",
+      "command": "editFillForeground",
+      "transparentForeground": true,
+      "alphaLock": true,
+      "editingMask": false,
+      "dispatchesTo": "clearPixels",
+      "allowed": false,
+      "toast": "图层已锁定透明像素"
+    },
+    {
+      "id": "edit_fill_background_transparent_alpha_locked",
+      "command": "editFillBackground",
+      "transparentBackground": true,
+      "alphaLock": true,
+      "editingMask": false,
+      "dispatchesTo": "clearPixels",
+      "allowed": false,
+      "toast": "图层已锁定透明像素"
+    },
+    {
+      "id": "mask_brush_transparent_paints_black_even_if_layer_alpha_locked",
+      "tool": "brush",
+      "transparentForeground": true,
+      "alphaLock": true,
+      "editingMask": true,
+      "allowed": true,
+      "toast": null,
+      "effectiveColorOverride": "#000000",
+      "gpuFlags": { "alphaLocked": true, "erasing": false, "pigment": false },
+      "undoLabel": "蒙版透明色擦除"
+    },
+    {
+      "id": "mask_eraser_paints_black",
+      "tool": "eraser",
+      "transparentForeground": false,
+      "alphaLock": false,
+      "editingMask": true,
+      "allowed": true,
+      "toast": null,
+      "effectiveColorOverride": "#000000",
+      "gpuFlags": { "alphaLocked": true, "erasing": false, "pigment": false },
+      "undoLabel": "蒙版橡皮擦"
+    },
+    {
+      "id": "mask_bucket_transparent_fills_black",
+      "tool": "bucket",
+      "transparentForeground": true,
+      "alphaLock": false,
+      "editingMask": true,
+      "allowed": true,
+      "dispatchesTo": "fillLayerMask(#000000, coverage, '油漆桶擦除')",
+      "undoLabel": "油漆桶擦除蒙版"
+    }
+  ],
+  "gradientStopMatrix": [
+    {
+      "id": "colors_both_opaque",
+      "preset": "colors",
+      "foreground": "#FF0000",
+      "background": "#0000FF",
+      "foregroundTransparent": false,
+      "backgroundTransparent": false,
+      "expectedStops": [
+        { "position": 0.0, "color": "#FF0000", "opacity": 1.0 },
+        { "position": 1.0, "color": "#0000FF", "opacity": 1.0 }
+      ],
+      "applyGradientAccepted": true
+    },
+    {
+      "id": "colors_fg_transparent_halo_free",
+      "preset": "colors",
+      "foreground": "#FF0000",
+      "background": "#0000FF",
+      "foregroundTransparent": true,
+      "backgroundTransparent": false,
+      "expectedStops": [
+        { "position": 0.0, "color": "#0000FF", "opacity": 0.0 },
+        { "position": 1.0, "color": "#0000FF", "opacity": 1.0 }
+      ],
+      "applyGradientAccepted": true
+    },
+    {
+      "id": "colors_bg_transparent_halo_free",
+      "preset": "colors",
+      "foreground": "#FF0000",
+      "background": "#0000FF",
+      "foregroundTransparent": false,
+      "backgroundTransparent": true,
+      "expectedStops": [
+        { "position": 0.0, "color": "#FF0000", "opacity": 1.0 },
+        { "position": 1.0, "color": "#FF0000", "opacity": 0.0 }
+      ],
+      "applyGradientAccepted": true
+    },
+    {
+      "id": "colors_both_transparent_noop",
+      "preset": "colors",
+      "foreground": "#FF0000",
+      "background": "#0000FF",
+      "foregroundTransparent": true,
+      "backgroundTransparent": true,
+      "expectedStops": [
+        { "position": 0.0, "color": "#FF0000", "opacity": 0.0 },
+        { "position": 1.0, "color": "#0000FF", "opacity": 0.0 }
+      ],
+      "applyGradientAccepted": false
+    }
+  ],
+  "legacyEraserMigrationVectors": [
+    {
+      "id": "v1_1_x_customized_eraser_migrates_once",
+      "inputWorkspaceState": {
+        "eraser": {
+          "size": 64.0,
+          "opacity": 0.8,
+          "hardness": 0.25,
+          "pressureSizeEnabled": false,
+          "pressureOpacityEnabled": true
+        },
+        "currentEraserBrush": null,
+        "eraserEdits": null
+      },
+      "expected": {
+        "selectedEraserPresetId": "hard-round",
+        "hasEraserEditEntry": true,
+        "recipe": {
+          "brush": "hard",
+          "size": 64.0,
+          "opacity": 0.8,
+          "hardness": 0.25,
+          "flow": 0.94,
+          "pressureSizeEnabled": false,
+          "pressureOpacityEnabled": true,
+          "smoothing": 0.0,
+          "predictionMs": 0
+        }
+      }
+    },
+    {
+      "id": "v1_1_x_default_eraser_does_not_bloat_edits",
+      "inputWorkspaceState": {
+        "eraser": {
+          "size": 52.0,
+          "opacity": 1.0,
+          "hardness": 1.0,
+          "pressureSizeEnabled": true,
+          "pressureOpacityEnabled": false
+        },
+        "currentEraserBrush": null,
+        "eraserEdits": null
+      },
+      "expected": {
+        "selectedEraserPresetId": "hard-round",
+        "hasEraserEditEntry": false
+      }
+    },
+    {
+      "id": "v1_2_0_existing_eraser_ignores_legacy_field",
+      "inputWorkspaceState": {
+        "eraser": { "size": 99.0, "opacity": 0.5, "hardness": 0.1, "pressureSizeEnabled": false, "pressureOpacityEnabled": false },
+        "currentEraserBrush": "airbrush",
+        "eraserEdits": { "airbrush": { "size": 66.0 } }
+      },
+      "expected": {
+        "selectedEraserPresetId": "airbrush",
+        "size": 66.0
+      }
+    },
+    {
+      "id": "normalize_invalid_swapped_flag_on_load",
+      "inputWorkspaceState": {
+        "transparentSlot": "background",
+        "swappedFromTransparentBG": true
+      },
+      "expected": {
+        "transparentSlot": "background",
+        "swappedFromTransparentBG": false
+      }
+    }
+  ],
+  "sampleCurrentLayerMatrix": [
+    {
+      "id": "oob_negative_and_past_bounds",
+      "canvas": { "width": 512, "height": 256 },
+      "points": [{ "x": -1, "y": 10 }, { "x": 512, "y": 10 }, { "x": 10, "y": 256 }],
+      "source": "currentLayer",
+      "expectedColor": null
+    },
+    {
+      "id": "ignores_opacity_and_multiply_blend_mode",
+      "canvas": { "width": 512, "height": 256, "paper": true },
+      "scene": {
+        "basePaintLayer": { "rect": [0, 0, 256, 256], "color": "#FF0000" },
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "opacity": 0.5, "blend": "multiply", "visible": true }
+      },
+      "point": { "x": 48, "y": 48 },
+      "expected": {
+        "currentLayer": "#0000FF",
+        "allLayersEqualsPureBlue": false
+      }
+    },
+    {
+      "id": "unpremultiplies_semitransparent_pixel",
+      "scene": {
+        "activePaintLayer": { "premultipliedRGBA8AtPoint": [0, 0, 128, 128], "opacity": 1.0, "visible": true }
+      },
+      "point": { "x": 48, "y": 48 },
+      "source": "currentLayer",
+      "expectedColor": "#0000FF",
+      "tolerancePerChannel": 0.01
+    },
+    {
+      "id": "transparent_pixel_in_allocated_tile_returns_null",
+      "canvas": { "width": 512, "height": 256, "paper": true },
+      "scene": {
+        "basePaintLayer": { "rect": [0, 0, 256, 256], "color": "#FF0000" },
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "tile00Allocated": true }
+      },
+      "point": { "x": 160, "y": 48 },
+      "expected": {
+        "currentLayer": null,
+        "allLayers": "#FF0000"
+      }
+    },
+    {
+      "id": "sparse_unallocated_tile_returns_null_without_gpu_sync",
+      "canvas": { "width": 512, "height": 256, "paper": true },
+      "scene": {
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "tile10Allocated": false }
+      },
+      "point": { "x": 300, "y": 48 },
+      "expected": {
+        "currentLayer": null,
+        "allLayers": "#FFFFFF",
+        "requiresGpuSync": false
+      }
+    },
+    {
+      "id": "zero_opacity_layer_returns_null",
+      "scene": {
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "opacity": 0.0, "visible": true }
+      },
+      "point": { "x": 48, "y": 48 },
+      "source": "currentLayer",
+      "expectedColor": null
+    },
+    {
+      "id": "hidden_layer_returns_null",
+      "scene": {
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "opacity": 0.5, "visible": false }
+      },
+      "point": { "x": 48, "y": 48 },
+      "source": "currentLayer",
+      "expectedColor": null
+    },
+    {
+      "id": "hidden_ancestor_group_returns_null",
+      "scene": {
+        "parentGroup": { "visible": false },
+        "activePaintLayer": { "parent": "parentGroup", "rect": [16, 16, 80, 80], "color": "#0000FF", "opacity": 1.0, "visible": true }
+      },
+      "point": { "x": 48, "y": 48 },
+      "source": "currentLayer",
+      "expectedColor": null
+    },
+    {
+      "id": "enabled_white_mask_with_black_spot",
+      "scene": {
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "visible": true },
+        "layerMask": { "enabled": true, "background": 255, "blackSpotCenter": [48, 48], "blackSpotRadius": 12 }
+      },
+      "checks": [
+        { "point": { "x": 48, "y": 48 }, "source": "currentLayer", "expectedColor": null },
+        { "point": { "x": 80, "y": 48 }, "source": "currentLayer", "expectedColor": "#0000FF" }
+      ]
+    },
+    {
+      "id": "enabled_mask_gray_pixel_returns_unattenuated_layer_color",
+      "scene": {
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "visible": true },
+        "layerMask": { "enabled": true, "valueAtPoint": 128 }
+      },
+      "point": { "x": 48, "y": 48 },
+      "source": "currentLayer",
+      "expectedColor": "#0000FF"
+    },
+    {
+      "id": "disabled_mask_ignores_black_spot",
+      "scene": {
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "visible": true },
+        "layerMask": { "enabled": false, "background": 255, "valueAtPoint": 0 }
+      },
+      "point": { "x": 48, "y": 48 },
+      "source": "currentLayer",
+      "expectedColor": "#0000FF"
+    },
+    {
+      "id": "enabled_uniform_black_mask_returns_null",
+      "scene": {
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF", "visible": true },
+        "layerMask": { "enabled": true, "background": 0, "tiles": {} }
+      },
+      "point": { "x": 80, "y": 48 },
+      "source": "currentLayer",
+      "expectedColor": null
+    },
+    {
+      "id": "uncommitted_floating_paint_transform_into_sparse_tile",
+      "canvas": { "width": 512, "height": 256 },
+      "scene": {
+        "activePaintLayer": { "rect": [16, 16, 80, 80], "color": "#0000FF" },
+        "editingMask": false,
+        "floatingTransform": { "target": "paint", "translateX": 260, "translateY": 0 }
+      },
+      "checks": [
+        { "point": { "x": 308, "y": 48 }, "source": "currentLayer", "expectedColor": "#0000FF" },
+        { "point": { "x": 48, "y": 48 }, "source": "currentLayer", "expectedColor": null }
+      ]
+    },
+    {
+      "id": "regression_5_active_mask_transform_samples_transformed_mask_and_untransformed_paint",
+      "canvas": { "width": 512, "height": 256 },
+      "scene": {
+        "activePaintLayer": { "rect": [0, 0, 256, 128], "color": "#0000FF" },
+        "layerMask": { "enabled": true, "background": 0, "whiteSpotCenter": [64, 64], "whiteSpotRadius": 24 },
+        "editingMask": true,
+        "floatingTransform": { "target": "mask", "translateX": 120, "translateY": 0 }
+      },
+      "checks": [
+        { "point": { "x": 64, "y": 64 }, "source": "currentLayer", "expectedColor": null },
+        { "point": { "x": 184, "y": 64 }, "source": "currentLayer", "expectedColor": "#0000FF" }
+      ],
+      "notes": "CRITICAL Regression #5: Must NOT sample white mask pixels (#FFFFFF) as paint! Paint branch requires !doc.editingMask guard."
+    },
+    {
+      "id": "active_paper_layer_visible_vs_hidden",
+      "canvas": { "width": 512, "height": 256, "paper": true },
+      "checks": [
+        { "paperVisible": true, "point": { "x": 300, "y": 48 }, "source": "currentLayer", "expectedColor": "#FFFFFF" },
+        { "paperVisible": false, "point": { "x": 300, "y": 48 }, "source": "currentLayer", "expectedColor": null }
+      ]
+    },
+    {
+      "id": "active_group_composites_children_only",
+      "canvas": { "width": 512, "height": 256, "paper": true },
+      "scene": {
+        "outsidePaintLayer": { "rect": [0, 0, 256, 256], "color": "#FF0000" },
+        "activeGroup": {
+          "visible": true,
+          "opacity": 1.0,
+          "children": [
+            { "rect": [16, 16, 80, 80], "color": "#0000FF", "opacity": 0.5, "blend": "multiply", "visible": true }
+          ]
+        }
+      },
+      "checks": [
+        { "point": { "x": 48, "y": 48 }, "source": "currentLayer", "expectedColor": "#0000FF" },
+        { "point": { "x": 160, "y": 48 }, "source": "currentLayer", "expectedColor": null }
+      ]
+    }
+  ]
+}

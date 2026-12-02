@@ -1379,14 +1379,24 @@ pub struct RectData {
 pub struct WorkspaceState {
     #[serde(default = "default_brush_id")]
     pub current_brush: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_eraser_brush: Option<String>,
     #[serde(default)]
     pub edits: HashMap<String, BrushRecipe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eraser_edits: Option<HashMap<String, BrushRecipe>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eraser: Option<EraserSettings>,
     #[serde(default = "default_fg")]
     pub foreground: RgbColor,
     #[serde(default = "default_bg")]
     pub background: RgbColor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transparent_slot: Option<String>,
+    #[serde(rename = "swappedFromTransparentBG", default, skip_serializing_if = "Option::is_none")]
+    pub swapped_from_transparent_bg: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eyedropper_sample_source: Option<String>,
     #[serde(default)]
     pub history: Vec<RgbColor>,
     #[serde(default = "default_true")]
@@ -1435,10 +1445,15 @@ impl Default for WorkspaceState {
     fn default() -> Self {
         Self {
             current_brush: default_brush_id(),
+            current_eraser_brush: None,
             edits: HashMap::new(),
+            eraser_edits: None,
             eraser: None,
             foreground: default_fg(),
             background: default_bg(),
+            transparent_slot: None,
+            swapped_from_transparent_bg: None,
+            eyedropper_sample_source: None,
             history: Vec::new(),
             sidebar_visible: true,
             sidebar_width: default_sidebar_width(),
@@ -1467,4 +1482,34 @@ fn serialize_iso8601<S: serde::Serializer>(
 ) -> Result<S::Ok, S::Error> {
     // macOS versions with the older Foundation date decoder require whole seconds.
     serializer.serialize_str(&format_iso8601(*date))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_state_v1_2_0_json_roundtrip_and_exact_field_names() {
+        let mut ws = WorkspaceState::default();
+        ws.current_eraser_brush = Some("bristle".into());
+        ws.transparent_slot = Some("foreground".into());
+        ws.swapped_from_transparent_bg = Some(true);
+        ws.eyedropper_sample_source = Some("currentLayer".into());
+        let json = serde_json::to_string(&ws).unwrap();
+        assert!(json.contains("\"currentEraserBrush\":\"bristle\""));
+        assert!(json.contains("\"transparentSlot\":\"foreground\""));
+        assert!(json.contains("\"swappedFromTransparentBG\":true"));
+        assert!(json.contains("\"eyedropperSampleSource\":\"currentLayer\""));
+        let decoded: WorkspaceState = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, ws);
+
+        // Legacy v1.1.x JSON without new fields deserializes cleanly with None defaults
+        let legacy = r#"{"currentBrush":"nineteen","foreground":{"r":0.2,"g":0.3,"b":0.4},"background":{"r":1.0,"g":1.0,"b":1.0}}"#;
+        let legacy_ws: WorkspaceState = serde_json::from_str(legacy).unwrap();
+        assert_eq!(legacy_ws.current_eraser_brush, None);
+        assert_eq!(legacy_ws.eraser_edits, None);
+        assert_eq!(legacy_ws.transparent_slot, None);
+        assert_eq!(legacy_ws.swapped_from_transparent_bg, None);
+        assert_eq!(legacy_ws.eyedropper_sample_source, None);
+    }
 }

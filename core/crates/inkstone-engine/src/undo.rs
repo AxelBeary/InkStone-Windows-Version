@@ -412,13 +412,12 @@ impl UndoArchive {
             + 65536;
         let mut files = UndoArchiveFiles::new(estimate, budget)?;
 
-        // Read back unique changed tiles and compress losslessly with LZFSE.
-        gpu.sync()?;
+        // Read back unique changed tiles in chunked GPU batches and compress losslessly with LZFSE.
+        let raw_tiles = gpu.readback_tiles_rgba8(&unique_textures)?;
         let mut encoded_payloads: Vec<Option<(Vec<u8>, bool)>> =
             Vec::with_capacity(unique_textures.len());
         let mut solid_overrides: Vec<Option<u32>> = Vec::with_capacity(unique_textures.len());
-        for tex in &unique_textures {
-            let raw = gpu.readback_tile_rgba8(tex)?;
+        for raw in raw_tiles {
             if let Some(solid) = constant_pixel(&raw) {
                 encoded_payloads.push(None);
                 solid_overrides.push(Some(solid));

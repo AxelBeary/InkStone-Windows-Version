@@ -393,11 +393,7 @@ impl StrokeSampler {
 
     fn dab(&self, s: Sample, angle: f32, air: AirbrushExposure) -> Dab {
         let p = clamp_f32(s.pressure, 0.001, 1.0);
-        let brush = if self.tool == Tool::Eraser {
-            BrushFamily::Hard
-        } else {
-            self.settings.brush
-        };
+        let brush = self.settings.brush;
         let (mut width, mut aspect) = self.profile.tip_scale(brush, p, s.tilt);
         let flow_factor = if self.profile.pressure_flow_enabled {
             self.profile.flow_pressure_min
@@ -406,7 +402,7 @@ impl StrokeSampler {
         } else {
             1.0
         };
-        let mut flow = if brush == BrushFamily::Nineteen && self.tool != Tool::Eraser {
+        let mut flow = if brush == BrushFamily::Nineteen && self.tool.is_brush_stroke() {
             let base = clamp_f32(self.profile.flow * flow_factor, 0.01, 0.99);
             let contact = if self.profile.tip_shape == BrushTipShape::ObtuseTriangle {
                 1.55
@@ -451,7 +447,7 @@ impl StrokeSampler {
             bristle_direction: angle,
             _pad: 0,
         };
-        if self.tool == Tool::Brush && brush == BrushFamily::Air {
+        if self.tool.is_brush_stroke() && brush == BrushFamily::Air {
             let strength = (self.profile.flow * flow_factor).clamp(0.0, 1.0);
             let hold_rate = 8.0 * strength;
             let density = match air {
@@ -476,7 +472,7 @@ impl StrokeSampler {
             clamp_f32(self.profile.spacing, 0.02, 1.50) as f64
         };
         let mut span = (d.shape[2] * 2.0) as f64;
-        if self.tool == Tool::Brush && self.profile.tip_shape == BrushTipShape::Bristle {
+        if self.tool.is_brush_stroke() && self.profile.tip_shape == BrushTipShape::Bristle {
             let angle = d.dynamics[0] - d.bristle_direction;
             let factor = angle.cos().hypot(d.dynamics[1] * angle.sin()).max(0.48) as f64;
             span *= factor;
@@ -502,7 +498,7 @@ impl StrokeSampler {
         let Some(start) = self.previous else {
             self.previous = Some(s);
             self.last_raw = Some(s);
-            if self.tool == Tool::Brush
+            if self.tool.is_brush_stroke()
                 && self.profile.follow_direction
                 && self
                     .profile
@@ -521,7 +517,7 @@ impl StrokeSampler {
         end.pressure =
             start.pressure + (s.pressure - start.pressure) * (1.0 - (-dt / 0.006).exp()) as f32;
 
-        if self.tool == Tool::Brush && (self.profile.smoothing > 0.0 || self.profile.prediction_ms > 0) {
+        if self.tool.is_brush_stroke() && (self.profile.smoothing > 0.0 || self.profile.prediction_ms > 0) {
             end.point = self.track_motion(s, start.point);
         }
         self.segment(start, end)
@@ -654,7 +650,7 @@ impl StrokeSampler {
 
     pub fn finish(&mut self) -> Vec<Dab> {
         // Release follows the measured tip, even when the low-pass filter was trailing it.
-        if self.tool == Tool::Brush && self.profile.smoothing > 0.0 {
+        if self.tool.is_brush_stroke() && self.profile.smoothing > 0.0 {
             if let (Some(start), Some(raw)) = (self.previous, self.last_raw) {
                 if start.point.distance(raw.point) > 0.0001 {
                     let end = Sample { point: raw.point, ..start };
@@ -672,7 +668,7 @@ impl StrokeSampler {
     pub fn air_hold(&mut self, mut s: Sample, elapsed: f64) -> Vec<Dab> {
         let dt = elapsed.clamp(0.0, 0.06);
         let Some(previous) = self.previous else { return Vec::new() };
-        if self.tool != Tool::Brush || self.settings.brush != BrushFamily::Air || dt <= 0.0 {
+        if !self.tool.is_brush_stroke() || self.settings.brush != BrushFamily::Air || dt <= 0.0 {
             return Vec::new();
         }
         self.prediction_velocity = PointF::ZERO;

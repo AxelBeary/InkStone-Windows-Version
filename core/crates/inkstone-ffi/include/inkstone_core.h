@@ -36,7 +36,7 @@ extern "C" {
   #define INKSTONE_API __attribute__((visibility("default")))
 #endif
 
-#define INKSTONE_ABI_VERSION 3u
+#define INKSTONE_ABI_VERSION 4u
 #define INKSTONE_TILE_SIDE 256u
 #define INKSTONE_MAX_CANVAS_SIDE 8192u
 
@@ -154,6 +154,12 @@ enum {
     INK_COLOR_SPACE_SRGB       = 0,
     INK_COLOR_SPACE_DISPLAY_P3 = 1,
     INK_COLOR_SPACE_ADOBE_RGB  = 2
+};
+
+typedef int32_t InkEyedropperSampleSource;
+enum {
+    INK_SAMPLE_ALL_LAYERS    = 0,
+    INK_SAMPLE_CURRENT_LAYER = 1
 };
 
 typedef int32_t InkBlendMode;
@@ -438,11 +444,21 @@ INKSTONE_API InkStatus inkstone_engine_get_gpu_info(const InkEngine* engine, cha
 
 /* Device health includes the DRED diagnosis in inkstone_last_error on removal. */
 INKSTONE_API InkStatus inkstone_engine_check_device(const InkEngine* engine);
-/* Capture only a new committed revision. A NULL snapshot on success means no change.
- * The snapshot is independent of the engine. write_recovery consumes it on every return. */
+/* Capture only a new committed revision via sub-ms CoW clone (zero GPU readback on caller thread).
+ * A NULL snapshot on success means no change or an active interaction prevented checkpointing.
+ * The snapshot is independent of the engine. write_recovery / library_save_snapshot / snapshot_free
+ * each consume it on every return (including error). */
 typedef struct InkRecoverySnapshot InkRecoverySnapshot;
 INKSTONE_API InkStatus inkstone_doc_capture_recovery(const InkEngine* engine, uint64_t known_revision,
     InkRecoverySnapshot** out_snapshot, uint64_t* out_revision);
+/* Commits any active stroke/transform and captures an immutable CoW snapshot + revision for
+ * off-lock manual save (`inkstone_doc_write_recovery` or `inkstone_library_save_snapshot`). */
+INKSTONE_API InkStatus inkstone_doc_capture_save_snapshot(InkEngine* engine,
+    InkRecoverySnapshot** out_snapshot, uint64_t* out_revision);
+/* Frees an unconsumed snapshot (NULL is a no-op). Do NOT call after passing to write/save. */
+INKSTONE_API void inkstone_doc_snapshot_free(InkRecoverySnapshot* snapshot);
+/* Executes batched GPU tile readback + atomic `.inkstone` write off the engine lock.
+ * Consumes `snapshot` on every return (including error). */
 INKSTONE_API InkStatus inkstone_doc_write_recovery(InkRecoverySnapshot* snapshot, const char* utf8_path);
 INKSTONE_API InkStatus inkstone_doc_restore_recovery(InkEngine* engine, const char* utf8_path);
 
@@ -542,7 +558,14 @@ INKSTONE_API InkStatus inkstone_doc_export(
     float jpeg_quality);
 
 INKSTONE_API InkStatus inkstone_doc_get_info(const InkEngine* engine, InkDocumentInfo* out_info);
+/** Returns recursive ancestor-aware visibility for `layer_id` (matches single-layer eyedropper guard). */
+INKSTONE_API InkStatus inkstone_doc_is_layer_visible(
+    const InkEngine* engine,
+    InkUuid layer_id,
+    InkBool* out_visible);
 INKSTONE_API InkStatus inkstone_doc_mark_saved(InkEngine* engine);
+/** Marks `revision` as saved only if the document has not advanced past `revision` since capture. */
+INKSTONE_API InkStatus inkstone_doc_mark_saved_revision(InkEngine* engine, uint64_t revision);
 
 /** Reads full-resolution premultiplied RGBA8 composite pixels. */
 INKSTONE_API InkStatus inkstone_doc_read_merged_rgba(InkEngine* engine, InkImageBuffer* out_image);
@@ -603,6 +626,16 @@ INKSTONE_API InkStatus inkstone_color_sample(
     InkColor* out_color,
     InkBool* out_found);
 
+/** Eyedropper color sampling supporting `INK_SAMPLE_ALL_LAYERS` vs `INK_SAMPLE_CURRENT_LAYER`. */
+INKSTONE_API InkStatus inkstone_color_sample_ex(
+    InkEngine* engine,
+    float doc_x,
+    float doc_y,
+    InkEyedropperSampleSource source,
+    InkBool sample_mask_if_editing,
+    InkColor* out_color,
+    InkBool* out_found);
+
 /* Pure ColorMath helpers (stateless, safe on any thread) */
 INKSTONE_API InkHsvColor inkstone_color_rgb_to_hsv(InkColor rgb);
 INKSTONE_API InkColor inkstone_color_hsv_to_rgb(InkHsvColor hsv);
@@ -623,6 +656,18 @@ INKSTONE_API InkStatus inkstone_color_palettes_json(char** out_json);
 INKSTONE_API InkStatus inkstone_stroke_begin(
     InkEngine* engine,
     InkTool tool,
+    uint32_t grain_seed);
+
+/**
+ * Unified v1.2.0 stroke begin supporting transparent brush erase (`tool = INK_TOOL_BRUSH, erasing = 1`),
+ * full brush-library eraser (`tool = INK_TOOL_ERASER, settings_or_null = NULL, erasing = 1`),
+ * and zero-mutation per-stroke override (e.g. stylus pen-tail eraser passing `&eraserSettings`).
+ */
+INKSTONE_API InkStatus inkstone_stroke_begin_ex(
+    InkEngine* engine,
+    InkTool tool,
+    const InkBrushSettings* settings_or_null,
+    InkBool erasing,
     uint32_t grain_seed);
 
 /** Ingests a batch of high-frequency pen/mouse samples (e.g. from `GetIntermediatePoints`). */
@@ -694,6 +739,14 @@ INKSTONE_API InkStatus inkstone_bucket_fill(
     InkColor color,
     const InkWandOptions* options);
 
+/** Transparent foreground bucket erase (Alpha Lock guard + mask black fill + "油漆桶擦除"). */
+INKSTONE_API InkStatus inkstone_bucket_clear(
+    InkEngine* engine,
+    float doc_x,
+    float doc_y,
+    const InkWandOptions* options,
+    InkBool* out_applied_or_null);
+
 INKSTONE_API InkStatus inkstone_gradient_apply(
     InkEngine* engine,
     const InkGradientStop* stops,
@@ -703,6 +756,18 @@ INKSTONE_API InkStatus inkstone_gradient_apply(
     InkPoint start_pt,
     InkPoint end_pt,
     float opacity);
+
+/** Gradient apply reporting whether pixels were modified (`0` on dual-transparent no-op). */
+INKSTONE_API InkStatus inkstone_gradient_apply_ex(
+    InkEngine* engine,
+    const InkGradientStop* stops,
+    size_t stop_count,
+    InkBool reversed,
+    InkGradientOp op,
+    InkPoint start_pt,
+    InkPoint end_pt,
+    float opacity,
+    InkBool* out_applied_or_null);
 
 INKSTONE_API InkStatus inkstone_gradient_presets_json(char** out_json);
 
@@ -957,6 +1022,20 @@ INKSTONE_API InkStatus inkstone_library_save_new_project(
     InkEngine* engine,
     const char* utf8_title,
     InkUuid* out_project_id);
+
+/**
+ * Persists a CoW snapshot captured by `inkstone_doc_capture_save_snapshot` into the library
+ * completely off the engine lock (batched GPU tile readback + 512px cover PNG + atomic write).
+ * When `project_id_or_zero` is non-zero, updates that existing project; when zero, creates a new
+ * project using `utf8_title_or_null` (default "未命名作品"). Writes the saved project ID to
+ * `out_project_id_or_null` when non-null. Consumes `snapshot` on every return (including error).
+ */
+INKSTONE_API InkStatus inkstone_library_save_snapshot(
+    InkLibrary* lib,
+    InkUuid project_id_or_zero,
+    const char* utf8_title_or_null,
+    InkRecoverySnapshot* snapshot,
+    InkUuid* out_project_id_or_null);
 
 INKSTONE_API InkStatus inkstone_library_duplicate_project(
     InkLibrary* lib,

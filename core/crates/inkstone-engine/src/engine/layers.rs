@@ -422,29 +422,59 @@ impl<G: GpuBackend> Engine<G> {
         }
     }
 
-    pub fn sample_layer_mask(&self, point: PointF) -> InkResult<Option<InkColor>> {
-        if !self.doc.bounds().contains_point(point) {
+    pub fn sample_layer_mask(&mut self, point: PointF) -> InkResult<Option<InkColor>> {
+        if !point.x.is_finite()
+            || !point.y.is_finite()
+            || !self.doc.bounds().contains_point(point)
+        {
             return Ok(None);
         }
-        let Some(plane) = self
+        let active = self.doc.active;
+        let Some((bg, tile)) = self
             .doc
             .layers
-            .get(&self.doc.active)
+            .get(&active)
             .and_then(|l| l.layer_mask.as_ref())
+            .map(|p| {
+                let x = point.x.floor() as i32;
+                let y = point.y.floor() as i32;
+                let key = TileKey::new(x / TILE_SIDE, y / TILE_SIDE);
+                (p.background, p.tiles.get(&key).cloned())
+            })
         else {
             return Ok(None);
         };
-        let x = point.x as i32;
-        let y = point.y as i32;
-        let mut value = plane.background;
-        let key = TileKey::new(x / TILE_SIDE, y / TILE_SIDE);
-        if let Some(tile) = plane.tiles.get(&key) {
-            self.gpu.sync()?;
-            let px = self
-                .gpu
-                .readback_pixel_rgba8(tile, (x % TILE_SIDE) as u32, (y % TILE_SIDE) as u32)?;
-            value = px[0];
+        let x = point.x.floor() as i32;
+        let y = point.y.floor() as i32;
+        if x < 0 || y < 0 || x >= self.doc.width || y >= self.doc.height {
+            return Ok(None);
         }
+        let key = TileKey::new(x / TILE_SIDE, y / TILE_SIDE);
+        let lx = (x % TILE_SIDE) as u32;
+        let ly = (y % TILE_SIDE) as u32;
+
+        let has_mask_transform = self.doc.editing_mask()
+            && self
+                .floating
+                .as_ref()
+                .is_some_and(|f| f.id == active && !f.transform.is_identity() && f.affected_keys.contains(&key));
+        let value = if has_mask_transform {
+            let mut batch = self.gpu.begin_batch()?;
+            if let Some(moved) = self.transformed_tile(active, key, &mut batch)? {
+                let px = self
+                    .gpu
+                    .submit_and_readback_pixel_rgba8(batch, &moved, lx, ly)?;
+                px[0]
+            } else if let Some(t) = tile {
+                self.gpu.readback_pixel_rgba8(&t, lx, ly)?[0]
+            } else {
+                bg
+            }
+        } else if let Some(t) = tile {
+            self.gpu.readback_pixel_rgba8(&t, lx, ly)?[0]
+        } else {
+            bg
+        };
         let gray = (value as f32) / 255.0;
         Ok(Some(InkColor::new(gray, gray, gray)))
     }

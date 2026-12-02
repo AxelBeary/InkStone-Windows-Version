@@ -5,7 +5,7 @@
 .EXAMPLE
     ./scripts/test-pen-modes.ps1 -ExePath ./dist/extracted/app/InkStone.App.exe
 #>
-param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly, [switch]$MenuOnly, [switch]$LiquifyOnly)
+param([Parameter(Mandatory)][string]$ExePath, [switch]$HitTestOnly, [switch]$MenuOnly, [switch]$LiquifyOnly, [switch]$PenV12Only)
 
 $ErrorActionPreference = 'Stop'
 if (![Environment]::Is64BitProcess) { throw 'Run in x64 PowerShell.' }
@@ -179,15 +179,66 @@ function Test-Liquify([string]$inputMode) {
     Pick-LiquifyMode $picker '推移'
 }
 
+function Test-PenTailAndBarrelResize([string]$inputMode) {
+    Write-Output "Checking pen-tail eraser & barrel-button brush resize in $inputMode input mode."
+    $x = [int]($area.X + $area.Width * .46)
+    $y = [int]($area.Y + $area.Height * .46)
+
+    # Ensure clean baseline on Brush tool
+    [PenModeTestInput]::PressKey($window, 0x42) # B
+    $tipSlider = Find-Control $name '笔尖' ([System.Windows.Automation.ControlType]::Slider)
+    $tipRange = $tipSlider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+
+    # 1. Seed a painted stroke, then erase across it with the inverted pen-tail eraser (PEN_FLAG_INVERTED | PEN_FLAG_ERASER)
+    [PenModeTestInput]::Stroke($window, $x, $y, 64, 0)
+    Assert-History $true $false "$inputMode brush seed before pen-tail erase"
+
+    [PenModeTestInput]::EraserStroke($window, $x, $y, 64, 0)
+    [void](Wait-For "$inputMode pen-tail erase tooltip" {
+        $undo.Current.IsEnabled -and $undo.Current.HelpText -like '*橡皮擦*'
+    })
+    # Undo pen-tail erase -> seed brush stroke still on undo stack
+    [PenModeTestInput]::UndoShortcut($window)
+    Assert-History $true $true "$inputMode undo pen-tail erase keeps prior stroke"
+    # Undo seed brush stroke -> clean history
+    [PenModeTestInput]::UndoShortcut($window)
+    Assert-History $false $true "$inputMode clean history after seed undo"
+
+    # Zero-stickiness check: immediately draw a normal nib stroke and verify it is NOT stuck on eraser
+    [PenModeTestInput]::Stroke($window, $x, ($y + 24), 48, 0)
+    [void](Wait-For "$inputMode nib stroke after pen-tail lift is not stuck on eraser" {
+        $undo.Current.IsEnabled -and $undo.Current.HelpText -notlike '*橡皮擦*'
+    })
+    [PenModeTestInput]::UndoShortcut($window)
+    Assert-History $false $true "$inputMode clean history after zero-stickiness check"
+
+    # 2. Hold-drag brush resize with Alt + stylus barrel button + early Alt release anti-paint guard
+    $sizeBefore = $tipRange.Current.Value
+    [PenModeTestInput]::BarrelResizeDrag($window, $x, $y, 90, 0, $true, 0)
+    [void](Wait-For "$inputMode barrel resize grows brush tip" { $tipRange.Current.Value -gt ($sizeBefore + 0.015) })
+    $sizeAfterGrow = $tipRange.Current.Value
+    Assert-History $false $true "$inputMode early Alt release during barrel resize creates zero stray strokes"
+
+    # 3. Esc rollback during barrel resize + anti-paint guard (release Alt before Esc so OS Alt+Esc doesn't switch windows)
+    [PenModeTestInput]::BarrelResizeDrag($window, $x, $y, 100, 0, $true, 0x1b)
+    [void](Wait-For "$inputMode Esc rolls back barrel resize" { [Math]::Abs($tipRange.Current.Value - $sizeAfterGrow) -lt 0.008 })
+    Assert-History $false $true "$inputMode Esc during barrel resize creates zero stray strokes"
+
+    # 4. Restore brush tip size downward via barrel drag
+    [PenModeTestInput]::BarrelResizeDrag($window, ($x + 90), $y, -90, 0, $false, 0)
+    [void](Wait-For "$inputMode barrel resize shrinks brush tip back" { $tipRange.Current.Value -lt ($sizeAfterGrow - 0.01) })
+    Assert-History $false $true "$inputMode shrink barrel resize creates zero stray strokes"
+}
+
 # InkStone reads LOCALAPPDATA at startup. Each run gets its own empty gallery.
 $testRoot = [IO.Directory]::CreateTempSubdirectory('InkStone-pen-modes-').FullName
 $process = $null
 try {
-    $windowStyle = if ($LiquifyOnly) { 'Normal' } else { 'Hidden' }
-    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -WindowStyle $windowStyle -Environment @{ LOCALAPPDATA = $testRoot }
+    $windowStyle = if ($LiquifyOnly -or $PenV12Only) { 'Normal' } else { 'Hidden' }
+    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -WindowStyle $windowStyle -Environment @{ LOCALAPPDATA = $testRoot; INKSTONE_SKIP_WHATS_NEW = '1' }
     $window = Wait-For 'main window' {
-        $process.Refresh()
-        if ($process.MainWindowHandle -ne [IntPtr]::Zero) { $process.MainWindowHandle }
+        $found = [PenModeTestInput]::FindMainWindow($process.Id)
+        if ($found -ne [IntPtr]::Zero) { $found }
     }
     [void][PenModeTestInput]::ShowWindow($window, 9)
     [PenModeTestInput]::SwitchToThisWindow($window, $true)
@@ -213,7 +264,25 @@ try {
         Write-Output 'PASS: Liquify mode popup, diameter shortcuts, mouse, pen, Esc, and undo in both input routes.'
         return
     }
-    if (!$HitTestOnly -and !$MenuOnly) { Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode' }
+    if ($PenV12Only) {
+        [void](Wait-For 'foreground test window' {
+            if ([PenModeTestInput]::GetForegroundWindow() -ne $window) {
+                [PenModeTestInput]::SwitchToThisWindow($window, $true)
+                [void][PenModeTestInput]::SetForegroundWindow($window)
+            }
+            [PenModeTestInput]::GetForegroundWindow() -eq $window
+        })
+        Test-PenTailAndBarrelResize 'default'
+        Switch-Mode $true
+        Test-PenTailAndBarrelResize 'compatibility'
+        Switch-Mode $false
+        Write-Output 'PASS: Dual-path pen-tail eraser (zero stickiness) & Alt+barrel hold-drag brush resize (early-release & Esc rollback) in both input routes.'
+        return
+    }
+    if (!$HitTestOnly -and !$MenuOnly) {
+        Test-PenTailAndBarrelResize 'default'
+        Test-MouseAndShortcut (Find-Control $id 'LayersAddPaintButton') $false 'default mode'
+    }
 
     Switch-Mode $true
     $surface = [PenModeTestInput]::FindNativeSurface($window, 'InkStone UI Pen Surface')
@@ -296,6 +365,7 @@ try {
     Invoke-Control $undo
     Assert-History $false $true
     Test-MouseAndShortcut $addLayer $false 'compatibility mode after pen input'
+    Test-PenTailAndBarrelResize 'compatibility'
 
     Tap-Control (Find-Control $id 'BtnDetachUpperPanel')
     $floating = Wait-For 'floating panel native UI window' {
@@ -342,7 +412,8 @@ catch {
 }
 finally {
     if ($process -and !$process.HasExited) {
-        [void]$process.CloseMainWindow()
+        if ($window -and $window -ne [IntPtr]::Zero) { [PenModeTestInput]::RequestClose($window) }
+        else { [void]$process.CloseMainWindow() }
         if (!$process.WaitForExit(10000)) { throw "Test app still running. Its data is in $testRoot" }
     }
     $resolved = (Resolve-Path -LiteralPath $testRoot).Path

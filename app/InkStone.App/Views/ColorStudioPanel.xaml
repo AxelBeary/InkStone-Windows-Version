@@ -205,10 +205,11 @@
                         <ColumnDefinition x:Name="ColorSurfaceSpacer" Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <controls:ColorWheelControl
                         x:Name="ColorWheel"
-                        Grid.ColumnSpan="4"
+                        Grid.ColumnSpan="5"
                         Width="208"
                         Height="208"
                         HorizontalAlignment="Center"
@@ -232,7 +233,7 @@
                         AutomationProperties.AutomationId="ColorHexBox"
                         AutomationProperties.Name="前景色十六进制" />
 
-                    <Grid x:Name="SwatchesGrid" Grid.Column="3" Width="38" Height="32" HorizontalAlignment="Right" VerticalAlignment="Top">
+                    <Grid x:Name="SwatchesGrid" Grid.Column="4" Width="38" Height="32" HorizontalAlignment="Right" VerticalAlignment="Top">
                         <Button
                             x:Name="BgSwatchButton"
                             Style="{StaticResource SubtleButtonStyle}"
@@ -246,7 +247,7 @@
                             HorizontalAlignment="Right"
                             VerticalAlignment="Bottom"
                             Click="OnSwapColorsClick"
-                            ToolTipService.ToolTip="背景色（点击交换前景色与背景色）"
+                            ToolTipService.ToolTip="背景色"
                             AutomationProperties.AutomationId="BackgroundSwatchButton"
                             AutomationProperties.Name="背景色块，点击交换前景色与背景色">
                             <Border x:Name="BackgroundSwatch" Width="18" Height="18" CornerRadius="3" BorderThickness="1" />
@@ -264,31 +265,55 @@
                             HorizontalAlignment="Left"
                             VerticalAlignment="Top"
                             Click="OnEditForegroundColorClick"
-                            ToolTipService.ToolTip="前景色（点击编辑十六进制颜色）"
+                            ToolTipService.ToolTip="前景色"
                             AutomationProperties.AutomationId="ForegroundSwatchButton"
                             AutomationProperties.Name="前景色块，点击编辑十六进制颜色">
                             <Border x:Name="ForegroundSwatch" Width="22" Height="22" CornerRadius="4" BorderThickness="1" />
                         </Button>
                     </Grid>
 
-                    <Button
-                        x:Name="SwapButton"
-                        Width="28"
-                        Height="28"
-                        Padding="0"
+                    <StackPanel
+                        x:Name="BottomLeftActions"
+                        Grid.Column="0"
+                        Orientation="Horizontal"
+                        Spacing="4"
                         HorizontalAlignment="Left"
-                        VerticalAlignment="Bottom"
-                        Style="{StaticResource SubtleButtonStyle}"
-                        Click="OnSwapColorsClick"
-                        ToolTipService.ToolTip="交换前景与背景色 (X)"
-                        AutomationProperties.AutomationId="ColorSwapButton"
-                        AutomationProperties.Name="交换前景与背景色">
-                        <FontIcon Glyph="&#xE8AB;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
-                    </Button>
+                        VerticalAlignment="Bottom">
+                        <Button
+                            x:Name="SwapButton"
+                            Width="28"
+                            Height="28"
+                            Padding="0"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Click="OnSwapColorsClick"
+                            ToolTipService.ToolTip="交换前景与背景色"
+                            AutomationProperties.AutomationId="ColorSwapButton"
+                            AutomationProperties.Name="交换前景与背景色">
+                            <FontIcon Glyph="&#xE8AB;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" />
+                        </Button>
+
+                        <ToggleButton
+                            x:Name="TransparentInkButton"
+                            Width="28"
+                            Height="28"
+                            Padding="0"
+                            CornerRadius="4"
+                            Click="OnTransparentInkClick"
+                            ToolTipService.ToolTip="透明色（画笔橡皮模式）"
+                            AutomationProperties.AutomationId="ColorTransparentInkButton"
+                            AutomationProperties.Name="透明色（画笔橡皮模式）">
+                            <Border
+                                x:Name="TransparentInkPreview"
+                                Width="16"
+                                Height="16"
+                                CornerRadius="3"
+                                BorderThickness="1" />
+                        </ToggleButton>
+                    </StackPanel>
 
                     <Button
                         x:Name="ResetButton"
-                        Grid.Column="3"
+                        Grid.Column="4"
                         Width="28"
                         Height="28"
                         Padding="0"
@@ -296,7 +321,7 @@
                         VerticalAlignment="Bottom"
                         Style="{StaticResource SubtleButtonStyle}"
                         Click="OnResetColorsClick"
-                        ToolTipService.ToolTip="恢复默认黑白 (D)"
+                        ToolTipService.ToolTip="恢复默认黑白"
                         AutomationProperties.AutomationId="ColorResetButton"
                         AutomationProperties.Name="恢复默认黑白色">
                         <Grid Width="19" Height="17">

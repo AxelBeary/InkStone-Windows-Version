@@ -7,7 +7,7 @@
     <AssemblyName>InkStone.App</AssemblyName>
     <Product>InkStone Windows Version</Product>
     <AssemblyTitle>InkStone Windows Version</AssemblyTitle>
-    <Version>1.1.5</Version>
+    <Version>1.2.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Company>TigerMaxxin</Company>
     <Copyright>© TigerMaxxin 2026</Copyright>
@@ -45,6 +45,9 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="Assets\InkStoneLogo.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\WhatsNew\**\*.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <None Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />

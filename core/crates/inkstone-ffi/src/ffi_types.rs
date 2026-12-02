@@ -12,7 +12,7 @@ use inkstone_engine::{
 };
 use uuid::Uuid;
 
-pub const INKSTONE_ABI_VERSION: u32 = 3;
+pub const INKSTONE_ABI_VERSION: u32 = 4;
 
 pub type InkBool = u8;
 pub const INK_FALSE: InkBool = 0;
@@ -33,6 +33,9 @@ pub const INK_ERR_PANIC: InkStatus = 10;
 pub const INK_ERR_UNSUPPORTED: InkStatus = 11;
 
 pub type InkColorSpace = i32;
+pub type InkEyedropperSampleSource = i32;
+pub const INK_SAMPLE_ALL_LAYERS: InkEyedropperSampleSource = 0;
+pub const INK_SAMPLE_CURRENT_LAYER: InkEyedropperSampleSource = 1;
 pub type InkBlendMode = i32;
 pub type InkLayerKind = i32;
 pub type InkTool = i32;

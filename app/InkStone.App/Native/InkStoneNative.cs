@@ -9,7 +9,7 @@ namespace InkStone.App.Native;
 public static unsafe partial class InkStoneNative
 {
     public const string DllName = "inkstone_core.dll";
-    public const uint ExpectedAbiVersion = 3;
+    public const uint ExpectedAbiVersion = 4;
 
     // 1. ABI Version, Errors & Memory Deallocation
     [LibraryImport(DllName)]
@@ -71,13 +71,19 @@ public static unsafe partial class InkStoneNative
     internal static partial InkStatus inkstone_engine_check_device(nint engine);
 
     [LibraryImport(DllName)]
-    internal static partial InkStatus inkstone_doc_capture_recovery(nint engine, ulong knownRevision, out nint snapshot, out ulong revision);
+    public static partial InkStatus inkstone_doc_capture_recovery(nint engine, ulong knownRevision, out nint snapshot, out ulong revision);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_doc_capture_save_snapshot(nint engine, out nint snapshot, out ulong revision);
+
+    [LibraryImport(DllName)]
+    public static partial void inkstone_doc_snapshot_free(nint snapshot);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial InkStatus inkstone_doc_write_recovery(nint snapshot, string path);
+    public static partial InkStatus inkstone_doc_write_recovery(nint snapshot, string path);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial InkStatus inkstone_doc_restore_recovery(nint engine, string path);
+    public static partial InkStatus inkstone_doc_restore_recovery(nint engine, string path);
 
     [LibraryImport(DllName)]
     internal static partial InkStatus inkstone_engine_background_undo(nint engine, byte enabled);
@@ -167,6 +173,9 @@ public static unsafe partial class InkStoneNative
     public static partial InkStatus inkstone_doc_mark_saved(nint engine);
 
     [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_doc_mark_saved_revision(nint engine, ulong revision);
+
+    [LibraryImport(DllName)]
     public static partial InkStatus inkstone_doc_read_merged_rgba(nint engine, out InkImageBuffer outImage);
 
     [LibraryImport(DllName)]
@@ -237,6 +246,22 @@ public static unsafe partial class InkStoneNative
         out byte outFound);
 
     [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_color_sample_ex(
+        nint engine,
+        float docX,
+        float docY,
+        InkEyedropperSampleSource source,
+        byte sampleMaskIfEditing,
+        out InkColor outColor,
+        out byte outFound);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_doc_is_layer_visible(
+        nint engine,
+        InkUuid layerId,
+        out byte outVisible);
+
+    [LibraryImport(DllName)]
     public static partial InkHsvColor inkstone_color_rgb_to_hsv(InkColor rgb);
 
     [LibraryImport(DllName)]
@@ -260,6 +285,14 @@ public static unsafe partial class InkStoneNative
     // 6. Pen / Stroke Input
     [LibraryImport(DllName)]
     public static partial InkStatus inkstone_stroke_begin(nint engine, InkTool tool, uint grainSeed);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_stroke_begin_ex(
+        nint engine,
+        InkTool tool,
+        InkBrushSettings* settingsOrNull,
+        byte erasing,
+        uint grainSeed);
 
     [LibraryImport(DllName)]
     public static partial InkStatus inkstone_stroke_push_samples_with_angle(nint engine, InkPenSample* samples, nuint count, out float angle);
@@ -318,6 +351,14 @@ public static unsafe partial class InkStoneNative
         in InkWandOptions options);
 
     [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_bucket_clear(
+        nint engine,
+        float docX,
+        float docY,
+        in InkWandOptions options,
+        byte* outAppliedOrNull);
+
+    [LibraryImport(DllName)]
     public static partial InkStatus inkstone_gradient_apply(
         nint engine,
         InkGradientStop* stops,
@@ -327,6 +368,18 @@ public static unsafe partial class InkStoneNative
         InkPoint startPt,
         InkPoint endPt,
         float opacity);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_gradient_apply_ex(
+        nint engine,
+        InkGradientStop* stops,
+        nuint stopCount,
+        byte reversed,
+        InkGradientOp op,
+        InkPoint startPt,
+        InkPoint endPt,
+        float opacity,
+        byte* outAppliedOrNull);
 
     [LibraryImport(DllName)]
     public static partial InkStatus inkstone_gradient_presets_json(out nint outJson);
@@ -594,6 +647,10 @@ public static unsafe partial class InkStoneNative
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     public static partial InkStatus inkstone_library_save_new_project(
         nint lib, nint engine, string utf8Title, out InkUuid outProjectId);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial InkStatus inkstone_library_save_snapshot(
+        nint lib, InkUuid projectIdOrZero, string? utf8TitleOrNull, nint snapshot, out InkUuid outProjectId);
 
     [LibraryImport(DllName)]
     public static partial InkStatus inkstone_library_duplicate_project(nint lib, InkUuid projectId, out InkUuid outNewId);

@@ -4,16 +4,17 @@ use std::fs;
 use std::os::raw::c_char;
 use std::path::Path;
 
-use inkstone_engine::{CanvasPreset, D3D12Engine, Engine, InkError};
+use inkstone_engine::{CanvasPreset, Engine, InkError};
 use inkstone_io::{
     encode_png_bytes, BrushFamily as IoBrushFamily, BrushProfile as IoBrushProfile,
     BrushRecipe as IoBrushRecipe, BrushTipShape as IoTipShape, CharcoalGrain as IoGrain,
-    GalleryItem, LibraryProject, LibrarySort, LibraryStack, PaintingDocument, ProjectLibrary,
+    GalleryItem, LibraryProject, LibrarySort, LibraryStack, ProjectLibrary,
 };
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::ffi_types::*;
+use crate::recovery::InkRecoverySnapshot;
 use crate::InkEngine;
 
 pub struct InkLibrary {
@@ -280,27 +281,18 @@ pub unsafe extern "C" fn inkstone_library_save_project(
         if lib.is_null() || engine.is_null() {
             return Err(InkError::NullPointer("lib or engine".into()));
         }
-        let mut eng = (*engine).inner.lock();
-        let (io_doc, cover_png) = snapshot_for_project_save(&mut eng)?;
+        let snapshot = {
+            let mut eng = (*engine).inner.lock();
+            InkRecoverySnapshot::from_engine_committed(&mut eng)?
+        };
+        let revision = snapshot.revision;
+        let (io_doc, cover_png) = snapshot.into_io_document_and_cover(512)?;
         (*lib)
             .lib
             .save_project(project_id.to_uuid(), &io_doc, cover_png.as_deref())?;
-        eng.mark_saved();
+        (*engine).inner.lock().mark_saved_revision(revision);
         Ok(())
     })
-}
-
-fn snapshot_for_project_save(
-    engine: &mut D3D12Engine,
-) -> Result<(PaintingDocument, Option<Vec<u8>>), InkError> {
-    engine.end_stroke()?;
-    if engine.floating.is_some() {
-        engine.apply_transform()?;
-    }
-    let document = engine.to_io_document()?;
-    let (rgba, width, height) = engine.document_preview(512)?;
-    let cover = encode_png_bytes(&rgba, width, height, 144).ok();
-    Ok((document, cover))
 }
 
 #[no_mangle]
@@ -319,11 +311,64 @@ pub unsafe extern "C" fn inkstone_library_save_new_project(
             return Err(InkError::NullPointer("lib or engine".into()));
         }
         let title = opt_cstr_to_str(utf8_title)?.unwrap_or("未命名作品");
-        let mut eng = (*engine).inner.lock();
-        let (document, cover) = snapshot_for_project_save(&mut eng)?;
-        let project = (*lib).lib.create_project(title, &document, None, cover.as_deref())?;
-        eng.mark_saved();
+        let snapshot = {
+            let mut eng = (*engine).inner.lock();
+            InkRecoverySnapshot::from_engine_committed(&mut eng)?
+        };
+        let revision = snapshot.revision;
+        let (document, cover) = snapshot.into_io_document_and_cover(512)?;
+        let project = (*lib)
+            .lib
+            .create_project(title, &document, None, cover.as_deref())?;
+        (*engine).inner.lock().mark_saved_revision(revision);
         *out_project_id = InkUuid::from_uuid(project.id);
+        Ok(())
+    })
+}
+
+/// # Safety
+/// Consumes `snapshot` on every return (including error). Executes batched GPU tile readback,
+/// 512px cover rendering, and atomic disk persistence completely off the interactive engine lock.
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_library_save_snapshot(
+    lib: *mut InkLibrary,
+    project_id_or_zero: InkUuid,
+    utf8_title_or_null: *const c_char,
+    snapshot: *mut InkRecoverySnapshot,
+    out_project_id_or_null: *mut InkUuid,
+) -> InkStatus {
+    ffi_guard(|| {
+        let snapshot = if snapshot.is_null() {
+            return Err(InkError::NullPointer("snapshot".into()));
+        } else {
+            Box::from_raw(snapshot)
+        };
+        if !out_project_id_or_null.is_null() {
+            *out_project_id_or_null = InkUuid::ZERO;
+        }
+        if lib.is_null() {
+            return Err(InkError::NullPointer("lib".into()));
+        }
+        let title = opt_cstr_to_str(utf8_title_or_null)?.unwrap_or("未命名作品");
+        let (io_doc, cover_png) = snapshot.into_io_document_and_cover(512)?;
+        match project_id_or_zero.to_option_uuid() {
+            Some(project_id) => {
+                (*lib)
+                    .lib
+                    .save_project(project_id, &io_doc, cover_png.as_deref())?;
+                if !out_project_id_or_null.is_null() {
+                    *out_project_id_or_null = InkUuid::from_uuid(project_id);
+                }
+            }
+            None => {
+                let project = (*lib)
+                    .lib
+                    .create_project(title, &io_doc, None, cover_png.as_deref())?;
+                if !out_project_id_or_null.is_null() {
+                    *out_project_id_or_null = InkUuid::from_uuid(project.id);
+                }
+            }
+        }
         Ok(())
     })
 }

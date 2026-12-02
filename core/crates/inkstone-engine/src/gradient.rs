@@ -75,16 +75,44 @@ impl GradientPreset {
     }
 
     pub fn stops(self, foreground: InkColor, background: InkColor) -> Vec<GradientStop> {
+        self.stops_with_transparency(foreground, background, false, false)
+    }
+
+    /// Halo-free gradient stops supporting transparent foreground/background slots (Trap #6):
+    /// single-end transparent borrows the opaque end's RGB to avoid gray/dark haloing;
+    /// dual-transparent produces all-zero opacity stops (rejected cleanly by `apply_gradient`).
+    pub fn stops_with_transparency(
+        self,
+        foreground: InkColor,
+        background: InkColor,
+        foreground_transparent: bool,
+        background_transparent: bool,
+    ) -> Vec<GradientStop> {
         let hexes: &[u32] = match self {
             Self::Colors => {
-                return vec![
-                    GradientStop::new(0.0, foreground, 1.0),
-                    GradientStop::new(1.0, background, 1.0),
-                ];
+                return match (foreground_transparent, background_transparent) {
+                    (false, false) => vec![
+                        GradientStop::new(0.0, foreground, 1.0),
+                        GradientStop::new(1.0, background, 1.0),
+                    ],
+                    (true, false) => vec![
+                        GradientStop::new(0.0, background, 0.0),
+                        GradientStop::new(1.0, background, 1.0),
+                    ],
+                    (false, true) => vec![
+                        GradientStop::new(0.0, foreground, 1.0),
+                        GradientStop::new(1.0, foreground, 0.0),
+                    ],
+                    (true, true) => vec![
+                        GradientStop::new(0.0, foreground, 0.0),
+                        GradientStop::new(1.0, background, 0.0),
+                    ],
+                };
             }
             Self::Transparent => {
+                let start_opacity = if foreground_transparent { 0.0 } else { 1.0 };
                 return vec![
-                    GradientStop::new(0.0, foreground, 1.0),
+                    GradientStop::new(0.0, foreground, start_opacity),
                     GradientStop::new(1.0, foreground, 0.0),
                 ];
             }

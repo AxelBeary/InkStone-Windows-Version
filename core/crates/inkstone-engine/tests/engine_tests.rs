@@ -688,8 +688,8 @@ fn d3d12_pressure_ceiling_eraser_alpha_lock_and_cross_tile_smudge() {
         "FP16 smudge must carry red pigment across x=256 tile boundary, got {across_seam:?}"
     );
 
-    // Eraser removes pigment at (234, 128)
-    let mut eraser = s;
+    // Eraser removes pigment at (234, 128) using unified hard-round brush profile
+    let mut eraser = BrushSettings::default_eraser_settings();
     eraser.opacity = 1.0;
     eraser.size = 40.0;
     eng.begin_stroke(eraser, Tool::Eraser, Some(10)).unwrap();
@@ -1347,4 +1347,157 @@ fn d3d12_thumbnails_all_11_brush_previews_and_io_roundtrip() {
 fn tile_side_constant_matches_spec() {
     assert_eq!(TILE_SIDE, 256);
     assert_eq!(TileKey::new(1, 2).rect(), RectF::new(256.0, 512.0, 256.0, 256.0));
+}
+
+#[test]
+fn issue_18_banded_export_non_aligned_dimensions_all_five_formats() {
+    use inkstone_engine::GpuBackend;
+
+    let dir = temp_dir("issue_18_banded_export");
+    for (w, h) in [(300u32, 300u32), (515u32, 307u32)] {
+        let mut eng = Engine::new_with_spec(
+            shared_d3d12(),
+            w,
+            h,
+            300,
+            CanvasColorSpace::SRgb,
+            false,
+        )
+        .unwrap();
+        let active = eng.doc.active;
+
+        // Paint distinct colors per 256x256 tile + top/bottom edge markers so any
+        // BMP bottom-up inversion or strip misalignment fails loudly.
+        let cols = (w as i32 + TILE_SIDE - 1) / TILE_SIDE;
+        let rows = (h as i32 + TILE_SIDE - 1) / TILE_SIDE;
+        for ty in 0..rows {
+            for tx in 0..cols {
+                let tex = eng.gpu.alloc_tile().unwrap();
+                let mut buf = vec![0u8; (TILE_SIDE * TILE_SIDE * 4) as usize];
+                let base_color: [u8; 4] = match (tx, ty) {
+                    (0, 0) => [220, 40, 40, 255],   // Red top-left
+                    (1, 0) => [40, 200, 50, 255],   // Green top-mid/right
+                    (2, 0) => [220, 180, 30, 255],  // Yellow top-far-right
+                    (0, 1) => [40, 70, 220, 255],   // Blue bottom-left
+                    (1, 1) => [200, 50, 200, 255],  // Magenta bottom-mid/right
+                    _ => [40, 200, 210, 255],       // Cyan bottom-far-right
+                };
+                for py in 0..TILE_SIDE {
+                    let doc_y = ty * TILE_SIDE + py;
+                    for px in 0..TILE_SIDE {
+                        let off = ((py * TILE_SIDE + px) * 4) as usize;
+                        let c = if doc_y == 0 {
+                            [250, 250, 250, 255] // Bright white top border (y=0)
+                        } else if doc_y == (h as i32) - 1 {
+                            [20, 20, 20, 255] // Near-black bottom border (y=h-1)
+                        } else {
+                            base_color
+                        };
+                        buf[off..off + 4].copy_from_slice(&c);
+                    }
+                }
+                eng.gpu
+                    .upload_rgba8(&tex, 0, 0, TILE_SIDE as u32, TILE_SIDE as u32, &buf, (TILE_SIDE * 4) as usize)
+                    .unwrap();
+                eng.doc
+                    .layers
+                    .get_mut(&active)
+                    .unwrap()
+                    .tiles
+                    .insert(TileKey::new(tx, ty), tex);
+            }
+        }
+        eng.invalidate();
+
+        let expected = eng.read_merged_pixels().unwrap();
+        let formats = [
+            (ExportImageFormat::Png, "png", 0i32),
+            (ExportImageFormat::Bmp, "bmp", 0i32),
+            (ExportImageFormat::Tiff, "tiff", 0i32),
+            (ExportImageFormat::Webp, "webp", 0i32),
+            (ExportImageFormat::Jpeg, "jpg", 12i32),
+        ];
+        for (fmt, ext, tol) in formats {
+            let path = dir.join(format!("canvas_{w}x{h}.{ext}"));
+            eng.export_file(&path, fmt, 0.96).unwrap();
+
+            let mut reloaded = new_gpu_engine(64, 64, false);
+            reloaded.import_file(&path).unwrap();
+            assert_eq!(
+                (reloaded.doc.width as u32, reloaded.doc.height as u32),
+                (w, h),
+                "Dimensions mismatch for {ext} ({w}x{h})"
+            );
+            let actual = reloaded.read_merged_pixels().unwrap();
+
+            // Sample top-row marker, bottom-row marker, and interior of every tile quadrant.
+            let sample_points = [
+                (10u32, 0u32),
+                (w - 10, 0u32),
+                (10u32, h - 1),
+                (w - 10, h - 1),
+                (100, 100),
+                (275, 100),
+                (100, 275),
+                (275, 275),
+                (w - 5, 100),
+                (w - 5, h - 10),
+            ];
+            for (sx, sy) in sample_points {
+                let exp = pixel_at(&expected, w, sx, sy);
+                let act = pixel_at(&actual, w, sx, sy);
+                for ch in 0..4 {
+                    let diff = (exp[ch] as i32 - act[ch] as i32).abs();
+                    assert!(
+                        diff <= tol,
+                        "{ext} ({w}x{h}) mismatch at ({sx},{sy}) ch={ch}: exp={exp:?} act={act:?}"
+                    );
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn issue_16_17_d3d12_batched_readback_multi_chunk_40_tiles() {
+    use inkstone_engine::GpuBackend;
+
+    let eng = new_gpu_engine(256, 256, false);
+    let mut tiles = Vec::with_capacity(40);
+    let mut expected = Vec::with_capacity(40);
+
+    for i in 0..40u32 {
+        let tex = eng.gpu.alloc_tile().unwrap();
+        let mut buf = vec![0u8; (TILE_SIDE * TILE_SIDE * 4) as usize];
+        let r = ((i * 7 + 13) % 256) as u8;
+        let g = ((i * 19 + 51) % 256) as u8;
+        let b = ((i * 37 + 99) % 256) as u8;
+        for (px_idx, px) in buf.chunks_exact_mut(4).enumerate() {
+            px[0] = r.wrapping_add((px_idx & 0xF) as u8);
+            px[1] = g;
+            px[2] = b;
+            px[3] = 255;
+        }
+        eng.gpu
+            .upload_rgba8(
+                &tex,
+                0,
+                0,
+                TILE_SIDE as u32,
+                TILE_SIDE as u32,
+                &buf,
+                (TILE_SIDE * 4) as usize,
+            )
+            .unwrap();
+        tiles.push(tex);
+        expected.push(buf);
+    }
+
+    // 40 tiles span 2 chunks (32 + 8) in GpuContext::read_tiles_rgba8.
+    let actual = eng.gpu.readback_tiles_rgba8(&tiles).unwrap();
+    assert_eq!(actual.len(), 40);
+    for (i, (act, exp)) in actual.iter().zip(expected.iter()).enumerate() {
+        assert_eq!(act, exp, "Batched readback mismatch on tile #{i}");
+    }
 }

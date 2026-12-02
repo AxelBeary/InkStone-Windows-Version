@@ -1,0 +1,137 @@
+using System;
+using System.IO;
+using System.Text.Json;
+
+namespace InkStone.App.WhatsNew;
+
+/// <summary>
+/// Storage abstraction for What's New version gating (supports atomic file persistence and isolated unit tests).
+/// </summary>
+public interface IWhatsNewStateStore
+{
+    string? ReadLastSeenVersion();
+    void WriteLastSeenVersion(string version);
+    void Reset();
+}
+
+/// <summary>
+/// In-memory store for headless unit tests and read-only disk fallback.
+/// </summary>
+public sealed class InMemoryWhatsNewStateStore : IWhatsNewStateStore
+{
+    private string? _lastSeenVersion;
+
+    public InMemoryWhatsNewStateStore(string? initialVersion = null)
+    {
+        _lastSeenVersion = initialVersion;
+    }
+
+    public string? ReadLastSeenVersion() => _lastSeenVersion;
+
+    public void WriteLastSeenVersion(string version)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(version);
+        _lastSeenVersion = version;
+    }
+
+    public void Reset() => _lastSeenVersion = null;
+}
+
+/// <summary>
+/// Unpackaged Windows local-data persistence for What's New state at
+/// <c>%LOCALAPPDATA%\InkStone\whats_new_state.json</c> using atomic temp-file flush + move.
+/// </summary>
+public sealed class FileWhatsNewStateStore : IWhatsNewStateStore
+{
+    public const string FileName = "whats_new_state.json";
+
+    private readonly string _directory;
+
+    public string FilePath { get; }
+
+    /// <summary>
+    /// Mirrors <c>GalleryVault.DefaultDataRoot</c> without depending on WinRT/WinUI assemblies so
+    /// this class compiles cleanly into headless <c>net10.0</c> test projects.
+    /// </summary>
+    public static string DefaultDataRoot
+    {
+        get
+        {
+            string? local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (string.IsNullOrEmpty(local)) local = Environment.GetEnvironmentVariable("APPDATA");
+            if (string.IsNullOrEmpty(local)) local = Path.GetTempPath();
+            return Path.GetFullPath(Path.Combine(local, "InkStone"));
+        }
+    }
+
+    public FileWhatsNewStateStore(string? dataRoot = null)
+    {
+        _directory = Path.GetFullPath(string.IsNullOrWhiteSpace(dataRoot) ? DefaultDataRoot : dataRoot);
+        FilePath = Path.Combine(_directory, FileName);
+    }
+
+    public string? ReadLastSeenVersion()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return null;
+            using var stream = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length is 0 or > 16 * 1024) return null;
+            using var doc = JsonDocument.Parse(stream);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (doc.RootElement.TryGetProperty(WhatsNewState.StorageKeyName, out var prop) &&
+                prop.ValueKind == JsonValueKind.String)
+            {
+                string? value = prop.GetString();
+                return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            }
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public void WriteLastSeenVersion(string version)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(version);
+        Directory.CreateDirectory(_directory);
+
+        string tempPath = Path.Combine(_directory, $"whats_new_state.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var output = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = true }))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString(WhatsNewState.StorageKeyName, version.Trim());
+                    writer.WriteEndObject();
+                    writer.Flush();
+                }
+                output.Flush(flushToDisk: true);
+            }
+            File.Move(tempPath, FilePath, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    public void Reset()
+    {
+        try
+        {
+            if (File.Exists(FilePath)) File.Delete(FilePath);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}

@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Linq;
 using InkStone.App.Controls;
 using InkStone.App.Models;
+using InkStone.App.Shortcuts;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -17,6 +19,7 @@ namespace InkStone.App.Views;
 public sealed partial class ColorStudioPanel : UserControl
 {
     private StudioViewModel? _viewModel;
+    private readonly WindowThemeChangeListener _themeListener = new();
     private bool _syncing;
     private (float H, float S, float V) _hsvState = (0.55f, 0.37f, 0.34f);
     private (float H, float S, float L) _hslState = (198f, 23f, 27f);
@@ -30,6 +33,11 @@ public sealed partial class ColorStudioPanel : UserControl
         ActualThemeChanged += (_, _) => SyncFromViewModel();
         ColorWheel.ColorChanged += OnWheelColorChanged;
         ColorWheel.ColorCommitted += OnWheelColorCommitted;
+
+        var colorMenu = ColorSwatch.CreateColorContextFlyout(() => _viewModel);
+        FgSwatchButton.ContextFlyout = colorMenu;
+        BgSwatchButton.ContextFlyout = colorMenu;
+        TransparentInkButton.ContextFlyout = colorMenu;
     }
 
     public StudioViewModel? ViewModel
@@ -41,12 +49,15 @@ public sealed partial class ColorStudioPanel : UserControl
             if (_viewModel != null)
             {
                 _viewModel.StateSynced -= OnViewModelStateSynced;
+                _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
             }
             _viewModel = value;
             if (_viewModel != null)
             {
                 _viewModel.StateSynced += OnViewModelStateSynced;
+                _viewModel.ShortcutsDisplayChanged += OnShortcutsDisplayChanged;
                 PopulatePaletteCombo();
+                UpdateShortcutTooltips();
                 SyncFromViewModel();
             }
         }
@@ -58,8 +69,12 @@ public sealed partial class ColorStudioPanel : UserControl
         {
             _viewModel.StateSynced -= OnViewModelStateSynced;
             _viewModel.StateSynced += OnViewModelStateSynced;
+            _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
+            _viewModel.ShortcutsDisplayChanged += OnShortcutsDisplayChanged;
         }
+        _themeListener.Attach(this, () => DispatcherQueue.TryEnqueue(SyncFromViewModel));
         PopulatePaletteCombo();
+        UpdateShortcutTooltips();
         SyncFromViewModel();
     }
 
@@ -68,12 +83,38 @@ public sealed partial class ColorStudioPanel : UserControl
         if (_viewModel != null)
         {
             _viewModel.StateSynced -= OnViewModelStateSynced;
+            _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
         }
+        _themeListener.Detach();
     }
 
     private void OnViewModelStateSynced()
     {
         DispatcherQueue.TryEnqueue(SyncFromViewModel);
+    }
+
+    private void OnShortcutsDisplayChanged()
+    {
+        DispatcherQueue.TryEnqueue(UpdateShortcutTooltips);
+    }
+
+    private void UpdateShortcutTooltips()
+    {
+        ToolTipService.SetToolTip(
+            SwapButton,
+            ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, "交换前景与背景色", ShortcutAction.ColorSwap));
+        ToolTipService.SetToolTip(
+            ResetButton,
+            ColorSwatch.FormatDynamicTooltipWithParens(_viewModel, "恢复默认黑白", ShortcutAction.ColorResetDefault));
+        ToolTipService.SetToolTip(
+            TransparentInkButton,
+            ColorSwatch.FormatDynamicTooltip(_viewModel, "透明色（画笔橡皮模式）", ShortcutAction.ColorToggleTransparent, "Alt+点击切换背景透明"));
+        ToolTipService.SetToolTip(
+            BgSwatchButton,
+            ColorSwatch.FormatDynamicTooltip(_viewModel, "背景色", ShortcutAction.ColorSwap, "点击交换，右键可设透明"));
+        ToolTipService.SetToolTip(
+            FgSwatchButton,
+            ColorSwatch.FormatDynamicTooltip(_viewModel, "前景色", ShortcutAction.ColorToggleTransparent, "点击编辑十六进制，右键更多操作"));
     }
 
     private void PopulatePaletteCombo()
@@ -116,6 +157,8 @@ public sealed partial class ColorStudioPanel : UserControl
 
         var fg = _viewModel.ForegroundColor;
         var bg = _viewModel.BackgroundColor;
+        bool fgTransparent = _viewModel.IsTransparentForeground;
+        bool bgTransparent = _viewModel.IsTransparentBackground;
 
         if (_lastSyncedColor == null || _lastSyncedColor.Value != fg)
         {
@@ -126,12 +169,24 @@ public sealed partial class ColorStudioPanel : UserControl
             _lastSyncedColor = fg;
         }
 
-        ColorSwatch.SetColor(ForegroundSwatch, FgSwatchButton, fg);
-        ColorSwatch.SetColor(BackgroundSwatch, BgSwatchButton, bg);
+        ColorSwatch.SetColor(ForegroundSwatch, FgSwatchButton, fg, isTransparent: fgTransparent, isForegroundSlot: true);
+        ColorSwatch.SetColor(BackgroundSwatch, BgSwatchButton, bg, isTransparent: bgTransparent, isForegroundSlot: false);
+        TransparentInkButton.IsChecked = fgTransparent;
+        TransparentInkPreview.Background = CheckerboardBrushFactory.CreateBrush(TransparentInkPreview, 16, 16, cellDip: 4.0);
+        TransparentInkPreview.BorderBrush = ThemeResourceHelper.GetBrush(
+            this,
+            fgTransparent ? "ControlOnImageFillColorDefaultBrush" : "ControlStrokeColorDefaultBrush");
+        ColorWheel.IsDimmedForTransparent = fgTransparent;
+
         if (HexBox.FocusState == FocusState.Unfocused)
         {
-            HexBox.Text = fg.Hex;
+            HexBox.Text = fgTransparent ? "透明" : fg.Hex;
         }
+
+        AddSwatchButton.IsEnabled = !fgTransparent;
+        ToolTipService.SetToolTip(
+            AddSwatchButton,
+            fgTransparent ? "透明色无需保存到色板" : "保存当前前景色到自定色板");
 
         ColorWheel.SetHsv(_hsvState.H, _hsvState.S, _hsvState.V);
         HsbHSlider.Value = _hsvState.H * 360.0;
@@ -214,7 +269,7 @@ public sealed partial class ColorStudioPanel : UserControl
             if (i < _viewModel.RecentColors.Count)
             {
                 var c = _viewModel.RecentColors[i];
-                var btn = CreateSwatchButton(c, $"历史颜色 {c.Hex}", isSelected: c.Hex == _viewModel.ForegroundColor.Hex);
+                var btn = CreateSwatchButton(c, $"历史颜色 {c.Hex}", isSelected: !_viewModel.IsTransparentForeground && c.Hex == _viewModel.ForegroundColor.Hex);
                 Grid.SetColumn(btn, i);
                 RecentColorsGrid.Children.Add(btn);
             }
@@ -271,7 +326,7 @@ public sealed partial class ColorStudioPanel : UserControl
         for (int i = 0; i < palette.Swatches.Count; i++)
         {
             var sw = palette.Swatches[i];
-            var btn = CreateSwatchButton(sw.Color, $"{sw.Name} {sw.Color.Hex}", isSelected: sw.Color.Hex == _viewModel.ForegroundColor.Hex);
+            var btn = CreateSwatchButton(sw.Color, $"{sw.Name} {sw.Color.Hex}", isSelected: !_viewModel.IsTransparentForeground && sw.Color.Hex == _viewModel.ForegroundColor.Hex);
             if (palette.IsCustom)
             {
                 int removeIdx = i;
@@ -314,6 +369,7 @@ public sealed partial class ColorStudioPanel : UserControl
         {
             _inGamut = true;
             _viewModel?.SetForegroundColor(color, remember: true);
+            _viewModel?.RequestFocusCanvas();
         };
         return btn;
     }
@@ -361,10 +417,11 @@ public sealed partial class ColorStudioPanel : UserControl
         ColorControlSurface.HorizontalAlignment = showWheel ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
         ColorControlSurface.ColumnSpacing = showWheel ? 0 : 6;
         ColorSurfaceSpacer.Width = showWheel ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-        Grid.SetColumn(SwatchesGrid, showWheel ? 3 : 1);
-        Grid.SetColumn(SwapButton, showWheel ? 0 : 2);
+        Grid.SetColumn(SwatchesGrid, showWheel ? 4 : 1);
+        Grid.SetColumn(BottomLeftActions, showWheel ? 0 : 2);
+        Grid.SetColumn(ResetButton, showWheel ? 4 : 3);
         HexBox.VerticalAlignment = SwatchesGrid.VerticalAlignment = showWheel ? VerticalAlignment.Top : VerticalAlignment.Center;
-        SwapButton.VerticalAlignment = ResetButton.VerticalAlignment = showWheel ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        BottomLeftActions.VerticalAlignment = ResetButton.VerticalAlignment = showWheel ? VerticalAlignment.Bottom : VerticalAlignment.Center;
     }
 
     private void OnColorBodySizeChanged(object sender, SizeChangedEventArgs e)
@@ -380,16 +437,16 @@ public sealed partial class ColorStudioPanel : UserControl
 
         // In a narrow inspector a few DIPs above the ring clear the hex field,
         // leaving the full width available for the wheel and its square.
-        double CornerInset(FrameworkElement control)
+        double CornerInset(double controlWidth, double controlHeight)
         {
-            double dx = Math.Max(0, contentWidth * 0.5 - control.Width);
+            double dx = Math.Max(0, contentWidth * 0.5 - controlWidth);
             double hitRadius = side * 0.5 + 2; // ring inset 4, hit slop 6
             if (dx >= hitRadius) return 0;
             double dy = Math.Sqrt(hitRadius * hitRadius - dx * dx);
-            return Math.Ceiling(Math.Max(0, control.Height + dy - side * 0.5));
+            return Math.Ceiling(Math.Max(0, controlHeight + dy - side * 0.5));
         }
-        double top = Math.Max(CornerInset(HexBox), CornerInset(SwatchesGrid));
-        double bottom = Math.Max(CornerInset(SwapButton), CornerInset(ResetButton));
+        double top = Math.Max(CornerInset(HexBox.Width, HexBox.Height), CornerInset(SwatchesGrid.Width, SwatchesGrid.Height));
+        double bottom = Math.Max(CornerInset(60.0, 28.0), CornerInset(ResetButton.Width, ResetButton.Height));
         ColorWheel.Margin = new Thickness(0, top, 0, bottom);
         if (ColorWheel.Width != side)
         {
@@ -404,8 +461,11 @@ public sealed partial class ColorStudioPanel : UserControl
         _hsvState = (ColorWheel.Hue, ColorWheel.Saturation, ColorWheel.Brightness);
         _viewModel.PreviewForegroundColor(color);
         var foreground = _viewModel.ForegroundColor;
-        ColorSwatch.SetColor(ForegroundSwatch, FgSwatchButton, foreground);
-        HexBox.Text = foreground.Hex;
+        bool fgTransparent = _viewModel.IsTransparentForeground;
+        ColorSwatch.SetColor(ForegroundSwatch, FgSwatchButton, foreground, isTransparent: fgTransparent, isForegroundSlot: true);
+        ColorWheel.IsDimmedForTransparent = fgTransparent;
+        TransparentInkButton.IsChecked = fgTransparent;
+        HexBox.Text = fgTransparent ? "透明" : foreground.Hex;
     }
 
     private void OnWheelColorCommitted()
@@ -435,14 +495,19 @@ public sealed partial class ColorStudioPanel : UserControl
     private void CommitHex()
     {
         if (_viewModel == null) return;
-        if (RgbColor.TryParseHex(HexBox.Text, out var parsed))
+        string trimmed = HexBox.Text.Trim();
+        if (trimmed == "透明" && _viewModel.IsTransparentForeground)
+        {
+            return;
+        }
+        if (RgbColor.TryParseHex(trimmed, out var parsed))
         {
             _inGamut = true;
             _viewModel.SetForegroundColor(parsed, remember: true);
         }
         else
         {
-            HexBox.Text = _viewModel.ForegroundColor.Hex;
+            HexBox.Text = _viewModel.IsTransparentForeground ? "透明" : _viewModel.ForegroundColor.Hex;
         }
     }
 
@@ -574,8 +639,35 @@ public sealed partial class ColorStudioPanel : UserControl
         if (HexBox.Focus(FocusState.Programmatic)) HexBox.SelectAll();
     }
 
-    private void OnSwapColorsClick(object sender, RoutedEventArgs e) => _viewModel?.SwapColors();
-    private void OnResetColorsClick(object sender, RoutedEventArgs e) => _viewModel?.ResetColors();
+    private void OnSwapColorsClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.SwapColors();
+        _viewModel?.RequestFocusCanvas();
+    }
+
+    private void OnResetColorsClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.ResetColors();
+        _viewModel?.RequestFocusCanvas();
+    }
+
+    private void OnTransparentInkClick(object sender, RoutedEventArgs e)
+    {
+        if (_syncing || _viewModel == null) return;
+        bool altDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (altDown)
+        {
+            _viewModel.ToggleBackgroundTransparent();
+            // Keep toggle visual synchronized with foreground transparency state.
+            TransparentInkButton.IsChecked = _viewModel.IsTransparentForeground;
+        }
+        else
+        {
+            _viewModel.ToggleTransparentForeground();
+        }
+        _viewModel.RequestFocusCanvas();
+    }
 
     private void OnTogglePaletteClick(object sender, RoutedEventArgs e)
     {
@@ -593,7 +685,7 @@ public sealed partial class ColorStudioPanel : UserControl
 
     private void OnAddCustomSwatchClick(object sender, RoutedEventArgs e)
     {
-        if (_viewModel == null) return;
+        if (_viewModel == null || _viewModel.IsTransparentForeground) return;
         _viewModel.AddCustomSwatch(_viewModel.ForegroundColor);
         int customIdx = _viewModel.ColorPalettes.ToList().FindIndex(p => p.IsCustom);
         if (customIdx >= 0)

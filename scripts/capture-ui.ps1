@@ -21,6 +21,12 @@ param(
 
     [switch]$DemoStrokes,
 
+    [switch]$WhatsNewAssets,
+
+    [switch]$VerifyWhatsNew,
+
+    [switch]$AllowAutoWhatsNew,
+
     [switch]$KeepOpen
 )
 
@@ -397,6 +403,79 @@ public static class InkStoneUiHarness
         return new CaptureResult { Width = outW, Height = outH, Bgra = cropped, Path = outputPath };
     }
 
+    public static CaptureResult SaveCroppedScaledPng(
+        byte[] srcBgra,
+        int srcW,
+        int srcH,
+        int cropX,
+        int cropY,
+        int cropW,
+        int cropH,
+        int targetW,
+        int targetH,
+        string outputPath)
+    {
+        int cx = Math.Clamp(cropX, 0, Math.Max(0, srcW - 1));
+        int cy = Math.Clamp(cropY, 0, Math.Max(0, srcH - 1));
+        int cw = Math.Clamp(cropW, 1, Math.Max(1, srcW - cx));
+        int ch = Math.Clamp(cropH, 1, Math.Max(1, srcH - cy));
+        int tw = Math.Max(1, targetW);
+        int th = Math.Max(1, targetH);
+
+        byte[] dst = new byte[tw * th * 4];
+        double scaleX = (double)cw / tw;
+        double scaleY = (double)ch / th;
+
+        for (int dy = 0; dy < th; dy++)
+        {
+            double sy0 = cy + dy * scaleY;
+            double sy1 = cy + (dy + 1) * scaleY;
+            int iy0 = Math.Clamp((int)Math.Floor(sy0), 0, srcH - 1);
+            int iy1 = Math.Clamp((int)Math.Ceiling(sy1) - 1, iy0, srcH - 1);
+
+            for (int dx = 0; dx < tw; dx++)
+            {
+                double sx0 = cx + dx * scaleX;
+                double sx1 = cx + (dx + 1) * scaleX;
+                int ix0 = Math.Clamp((int)Math.Floor(sx0), 0, srcW - 1);
+                int ix1 = Math.Clamp((int)Math.Ceiling(sx1) - 1, ix0, srcW - 1);
+
+                double sumB = 0, sumG = 0, sumR = 0, sumW = 0;
+                for (int sy = iy0; sy <= iy1; sy++)
+                {
+                    double wy = Math.Max(0.0, Math.Min(sy + 1.0, sy1) - Math.Max((double)sy, sy0));
+                    if (wy <= 0.0) wy = 1.0;
+                    int rowOffset = sy * srcW * 4;
+                    for (int sx = ix0; sx <= ix1; sx++)
+                    {
+                        double wx = Math.Max(0.0, Math.Min(sx + 1.0, sx1) - Math.Max((double)sx, sx0));
+                        if (wx <= 0.0) wx = 1.0;
+                        double w = wx * wy;
+                        int si = rowOffset + sx * 4;
+                        sumB += srcBgra[si + 0] * w;
+                        sumG += srcBgra[si + 1] * w;
+                        sumR += srcBgra[si + 2] * w;
+                        sumW += w;
+                    }
+                }
+
+                int di = (dy * tw + dx) * 4;
+                if (sumW > 0.0)
+                {
+                    dst[di + 0] = (byte)Math.Clamp((int)Math.Round(sumB / sumW), 0, 255);
+                    dst[di + 1] = (byte)Math.Clamp((int)Math.Round(sumG / sumW), 0, 255);
+                    dst[di + 2] = (byte)Math.Clamp((int)Math.Round(sumR / sumW), 0, 255);
+                }
+                dst[di + 3] = 255;
+            }
+        }
+
+        string dir = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        WritePngRgbaFromBgra(outputPath, dst, tw, th);
+        return new CaptureResult { Width = tw, Height = th, Bgra = dst, Path = outputPath };
+    }
+
     public static CanvasPixelStats AnalyzeCanvasRegion(byte[] bgra, int imgW, int imgH, int x0, int y0, int regionW, int regionH)
     {
         var stats = new CanvasPixelStats();
@@ -771,16 +850,83 @@ function Save-Shot {
     return $cap
 }
 
+function Find-WindowByTitle {
+    param([int]$ProcessId, [string]$TitleSubstring, [int]$TimeoutMs = 6000)
+    $pidCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ProcessId)
+    $typeCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+    $winCond = New-Object System.Windows.Automation.AndCondition($pidCond, $typeCond)
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        try {
+            $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $winCond)
+            foreach ($w in $windows) {
+                try {
+                    if ($w.Current.NativeWindowHandle -ne 0 -and $w.Current.Name -and $w.Current.Name.Contains($TitleSubstring)) {
+                        return $w
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+        Start-Sleep -Milliseconds 100
+    }
+    return $null
+}
+
 $proc = $null
 try {
-    $launchArgs = @(if ($useDemoStrokes) { '--demo-strokes' })
+    if ($WhatsNewAssets) {
+        Record-Step 'Capture 6 real Windows v1.2.0 @2x What''s New assets (944x592, Dark & Light)' {
+            $assetDir = Join-Path $RepoRoot 'app\InkStone.App\Assets\WhatsNew'
+            New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+            $tempData = Join-Path ([IO.Path]::GetTempPath()) ("InkStone-wn-assets-" + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $tempData | Out-Null
+            try {
+                $capProc = Start-Process -FilePath $ExePath -WorkingDirectory (Split-Path -Parent $ExePath) `
+                    -ArgumentList "--capture-whatsnew-assets=$OutputDir" -Environment @{ LOCALAPPDATA = $tempData } -PassThru
+                if (-not $capProc.WaitForExit(60000)) {
+                    Stop-Process -Id $capProc.Id -Force -ErrorAction SilentlyContinue
+                    throw 'What''s New asset capture timed out after 60s.'
+                }
+                if ($capProc.ExitCode -ne 0) {
+                    throw "What's New asset capture failed with exit code $($capProc.ExitCode)."
+                }
+                $expected = @(
+                    'whatsnew-eraser-dark.png',
+                    'whatsnew-eraser-light.png',
+                    'whatsnew-eyedropper-dark.png',
+                    'whatsnew-eyedropper-light.png',
+                    'whatsnew-shortcuts-dark.png',
+                    'whatsnew-shortcuts-light.png'
+                )
+                foreach ($name in $expected) {
+                    $src = Join-Path $OutputDir $name
+                    if (-not (Test-Path -LiteralPath $src -PathType Leaf) -or (Get-Item -LiteralPath $src).Length -lt 20480) {
+                        throw "Captured asset missing or suspiciously small: $src"
+                    }
+                    $dst = Join-Path $assetDir $name
+                    Copy-Item -LiteralPath $src -Destination $dst -Force
+                    $screenshots.Add([ordered]@{ path = $dst; description = "Windows v1.2.0 What's New @2x asset ($name)"; width = 944; height = 592 })
+                }
+                "Captured 6 real Windows v1.2.0 @2x assets (944x592) into $assetDir"
+            }
+            finally {
+                Remove-Item -LiteralPath $tempData -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    else {
+    $launchArgs = [System.Collections.Generic.List[string]]::new()
+    if ($useDemoStrokes) { $launchArgs.Add('--demo-strokes') }
+    if (-not $AllowAutoWhatsNew -and -not $VerifyWhatsNew) { $launchArgs.Add('--skip-whats-new') }
     Write-Host "Launching InkStone Windows: $ExePath $($launchArgs -join ' ')" -ForegroundColor Green
     $startParams = @{
         FilePath         = $ExePath
         WorkingDirectory = (Split-Path -Parent $ExePath)
         PassThru         = $true
     }
-    if (@($launchArgs).Count -gt 0) { $startParams['ArgumentList'] = $launchArgs }
+    if ($launchArgs.Count -gt 0) { $startParams['ArgumentList'] = @($launchArgs.ToArray()) }
     $proc = Start-Process @startParams
 
     # Wait for the real WinUI 3 main window (skip UAC_InputIndicatorOverlayWnd)
@@ -815,6 +961,101 @@ try {
     $winEl = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $dpiScale = [InkStoneUiHarness]::GetDpiScale($hwnd)
     Write-Host "Window ready: HWND=0x$($hwnd.ToString('X')) PID=$($proc.Id) Title='$($winEl.Current.Name)' Bounds=$($winRect.Width)x$($winRect.Height) DPI=$($dpiScale * 100)%" -ForegroundColor Green
+
+    if ($VerifyWhatsNew) {
+        Record-Step 'Verify What''s New v1.2.0 window via Help menu replay (Dark & Light, 3 chapters, UIA)' {
+            foreach ($themeSpec in @(
+                @{ Label = '深色'; Suffix = 'dark' },
+                @{ Label = '浅色'; Suffix = 'light' }
+            )) {
+                Invoke-MenuPath -WinEl $winEl -AppPid $proc.Id -Path @('视图', '主题外观', $themeSpec.Label)
+                Start-Sleep -Milliseconds 350
+
+                Invoke-MenuPath -WinEl $winEl -AppPid $proc.Id -Path @('帮助', '砚绘新特性')
+                $wnWin = Find-WindowByTitle -ProcessId $proc.Id -TitleSubstring '砚绘 1.2 新特性' -TimeoutMs 6000
+                if ($null -eq $wnWin) { throw "What's New window did not open in $($themeSpec.Suffix) theme." }
+                $wnHwnd = [IntPtr]$wnWin.Current.NativeWindowHandle
+                Start-Sleep -Milliseconds 350
+
+                $badge = Find-UiaElement -Root $wnWin -AutomationId 'TxtWhatsNewVersionBadge' -TimeoutMs 2500
+                if ($null -eq $badge -or $badge.Current.Name -notmatch '1\.2\.0') {
+                    throw "Version badge missing or invalid in $($themeSpec.Suffix) theme."
+                }
+
+                # Verify pager dot hit targets >= 28 DIP
+                $wnScale = [InkStoneUiHarness]::GetDpiScale($wnHwnd)
+                foreach ($dotId in 'BtnWhatsNewDot0', 'BtnWhatsNewDot1', 'BtnWhatsNewDot2') {
+                    $dot = Find-UiaElement -Root $wnWin -AutomationId $dotId -TimeoutMs 2000
+                    if ($null -eq $dot) { throw "Pager dot $dotId missing." }
+                    $dr = $dot.Current.BoundingRectangle
+                    if (($dr.Width / $wnScale) -lt 27.5 -or ($dr.Height / $wnScale) -lt 27.5) {
+                        throw "Pager dot $dotId hit target smaller than 28x28 DIP: $([Math]::Round($dr.Width / $wnScale, 1))x$([Math]::Round($dr.Height / $wnScale, 1))."
+                    }
+                }
+
+                foreach ($chIndex in 0, 1, 2) {
+                    $chBtn = Find-UiaElement -Root $wnWin -AutomationId "BtnWhatsNewChapter$chIndex" -TimeoutMs 2500
+                    if ($null -eq $chBtn) { throw "Chapter button $chIndex missing." }
+                    Invoke-UiaElement $chBtn
+                    Start-Sleep -Milliseconds 260
+
+                    $cta = Find-UiaElement -Root $wnWin -AutomationId 'BtnWhatsNewOpenShortcuts' -TimeoutMs 400
+                    $ctaVisible = ($null -ne $cta) -and (-not $cta.Current.IsOffscreen)
+                    if ($chIndex -lt 2 -and $ctaVisible) { throw "Ch $($chIndex + 1) should hide Open Shortcuts CTA." }
+                    if ($chIndex -eq 2 -and -not $ctaVisible) { throw 'Ch 3 must show Open Shortcuts CTA.' }
+
+                    if ($interactiveDesktop) {
+                        Save-Shot -Hwnd $wnHwnd -FileName "whatsnew-window-ch$($chIndex + 1)-$($themeSpec.Suffix).png" `
+                            -Description "What's New v1.2.0 window chapter $($chIndex + 1) ($($themeSpec.Suffix))" | Out-Null
+                    }
+                }
+
+                # Replay while open must reset to Ch 1 without creating a second window
+                Invoke-MenuPath -WinEl $winEl -AppPid $proc.Id -Path @('帮助', '砚绘新特性')
+                Start-Sleep -Milliseconds 300
+                $headlineAfterReplay = Find-UiaElement -Root $wnWin -AutomationId 'TxtWhatsNewHeadline' -TimeoutMs 2000
+                if ($null -eq $headlineAfterReplay -or $headlineAfterReplay.Current.Name -notmatch '画笔即橡皮') {
+                    throw "Replay did not reset to Chapter 1 (got '$($headlineAfterReplay.Current.Name)')."
+                }
+
+                $startBtn = Find-UiaElement -Root $wnWin -AutomationId 'BtnWhatsNewStart' -TimeoutMs 2000
+                if ($null -eq $startBtn) { throw 'Primary CTA BtnWhatsNewStart missing.' }
+                Invoke-UiaElement $startBtn
+                Start-Sleep -Milliseconds 250
+            }
+
+            if (-not $interactiveDesktop) {
+                # Capture crisp live RenderTargetBitmap shots of WhatsNewWindow across all 3 chapters x Dark/Light
+                $tempData = Join-Path ([IO.Path]::GetTempPath()) ("InkStone-wn-verify-" + [Guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Force -Path $tempData | Out-Null
+                try {
+                    $vProc = Start-Process -FilePath $ExePath -WorkingDirectory (Split-Path -Parent $ExePath) `
+                        -ArgumentList "--capture-whatsnew-verify=$OutputDir" -Environment @{ LOCALAPPDATA = $tempData } -PassThru
+                    if (-not $vProc.WaitForExit(60000)) {
+                        Stop-Process -Id $vProc.Id -Force -ErrorAction SilentlyContinue
+                        throw 'What''s New visual verification capture timed out.'
+                    }
+                    if ($vProc.ExitCode -ne 0) {
+                        throw "What's New visual verification capture exited with code $($vProc.ExitCode)."
+                    }
+                    foreach ($suffix in 'dark', 'light') {
+                        foreach ($ch in 1, 2, 3) {
+                            $shot = Join-Path $OutputDir "whatsnew-window-ch$ch-$suffix.png"
+                            if (-not (Test-Path -LiteralPath $shot -PathType Leaf) -or (Get-Item -LiteralPath $shot).Length -lt 20480) {
+                                throw "Verification screenshot missing or empty: $shot"
+                            }
+                            $screenshots.Add([ordered]@{ path = $shot; description = "What's New v1.2.0 window chapter $ch ($suffix)"; width = 0; height = 0 })
+                        }
+                    }
+                }
+                finally {
+                    Remove-Item -LiteralPath $tempData -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+            'Verified What''s New v1.2.0 window (3 chapters x Dark/Light, >=28 DIP hit targets, Ch3 CTA, singleton Ch1 replay)'
+        }
+    }
+    else {
 
     # 1. Studio UIA Accessibility Audit
     Record-Step 'Studio UIA accessibility audit' {
@@ -1166,6 +1407,8 @@ try {
         if ($null -eq $canvasBack) { throw 'BtnTitleBarBack did not return to Studio.' }
 
         'Gallery NavigationView, AutoSuggestBox search, Templates studio, and top-left Back verified'
+    }
+    }
     }
 }
 finally {
